@@ -96,3 +96,11 @@ oc_mirror_operator_packages: >-
       { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
     ]
   }}
+
+# Plain (non-operator) images mirrored alongside the operator catalogs above —
+# rendered into imageset-config.yaml's additionalImages list verbatim, one `name:`
+# entry per image. Override/extend per-environment.
+oc_mirror_additional_images:
+  - registry.redhat.io/rhel10/support-tools:1786467197
+  - registry.redhat.io/rhel10/rhel-guest-image:latest
+  - registry.access.redhat.com/ubi9/python-312:9.8-1786510252

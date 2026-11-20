@@ -222,6 +222,12 @@ in `staging/inventory/inventory.yaml` to change a channel/catalog, or
 `odf_sub_packages` to change ODF's sub-package list — never add a literal channel
 back into this role's own `defaults/main.yaml`.
 
+`oc_mirror_additional_images` (also in `defaults/main.yaml`) is a plain list of
+non-operator image references mirrored alongside the operator catalogs — rendered
+into `imageset-config.yaml`'s `additionalImages` list verbatim. Use this for images a
+feature role pulls directly (not via an operator Subscription/bundle) that
+`oc-mirror`'s operator-catalog mirroring wouldn't otherwise catch.
+
 ### Updating a mirrored operator's channel
 
 A pinned channel in `operator_catalog` is read by two different tools at two
