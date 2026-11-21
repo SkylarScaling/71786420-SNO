@@ -82,7 +82,7 @@ bastion/
   roles/
     common/    # bundle unpack/package (main + separate RPMs bundle), mirror registry install, install-config rendering, kubeconfig wait, bastion services, backup export, cluster health check
     baremetal/ # bastion prep, agent ISO generation, BMC boot
-    ocp/       # Day 2 features: mirror CatalogSources, LVMS/MCG, OADP, logging, tracing, MetalLB, middleware, upgrades, Quay
+    ocp/       # Day 2 features: mirror CatalogSources, LVMS/MCG, OADP, logging, tracing, alerting, custom alert rules, MetalLB, middleware, upgrades, Quay
 docs/          # architecture reference (provider-agnostic, customer-facing)
 ```
 

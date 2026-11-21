@@ -1,0 +1,10 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: custom-alerts-{{ item.name }}
+  namespace: openshift-monitoring
+spec:
+  groups:
+    - name: {{ item.name }}
+      rules:
+{{ item.rules | to_nice_yaml(indent=2) | indent(8, first=True) }}

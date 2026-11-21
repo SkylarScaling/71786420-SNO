@@ -1,0 +1,13 @@
+---
+# One PrometheusRule CR per enabled custom_alert_rule_groups entry, applied straight
+# to openshift-monitoring — the platform Prometheus's own namespace, so no User
+# Workload Monitoring config is needed. See README for the custom_alert_rule_groups
+# pattern.
+- name: Apply enabled custom alert rule groups
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: prometheusrule.yaml.j2
+  loop: "{{ custom_alert_rule_groups | selectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.name }}"

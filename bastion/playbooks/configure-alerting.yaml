@@ -9,3 +9,15 @@
   tasks:
     - include_role:
         name: configure_alerting
+
+# Custom PrometheusRule-based alerts beyond OCP's defaults — see
+# roles/ocp/configure_custom_alerts/README.md for the custom_alert_rule_groups
+# pattern.
+- name: Configure custom alert rules
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [configure_alerting, configure_custom_alerts]
+  tasks:
+    - include_role:
+        name: configure_custom_alerts

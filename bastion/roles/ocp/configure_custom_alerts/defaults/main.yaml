@@ -1,0 +1,67 @@
+---
+# One PrometheusRule CR per list entry, applied to openshift-monitoring (the platform
+# Prometheus's own namespace — no User Workload Monitoring needed). Add a new alert
+# domain by appending another entry here (or by extending this list from
+# staging/inventory/inventory.yaml), not by writing a new role. Entries with
+# enabled: false are skipped entirely — used below for rules whose metric names
+# can't be confirmed without a live cluster. See README before enabling one.
+custom_alert_rule_groups:
+  - name: storage
+    enabled: true
+    rules:
+      # Reuses the same metrics OCP's own KubePersistentVolumeFillingUp alert relies
+      # on, so this is guaranteed to exist — just a tighter, single-node-appropriate
+      # threshold: there's no second node to fail over to, so an earlier warning is
+      # worth more here than OCP's generic multi-day predict_linear default.
+      - alert: PersistentVolumeSpaceCriticalSingleNode
+        expr: >-
+          kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PVC {{ '{{' }} $labels.namespace {{ '}}' }}/{{ '{{' }} $labels.persistentvolumeclaim {{ '}}' }} is critically low on space"
+          description: >-
+            Less than 15% free space remains on this PVC. This is a single-node
+            cluster with no failover — act before the volume fills.
+
+  - name: storage-lvms
+    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    rules:
+      - alert: LVMVolumeGroupSpaceLow
+        expr: >-
+          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is running low on free space"
+          description: >-
+            Less than 20% free space remains in the volume group backing LVMS-provisioned
+            PVCs (vg1 by default). New PVC/PV-pool growth will start failing soon.
+      - alert: LVMVolumeGroupSpaceCritical
+        expr: >-
+          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.10
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is critically low on free space"
+          description: >-
+            Less than 10% free space remains in the volume group backing LVMS-provisioned
+            PVCs (vg1 by default).
+
+  - name: storage-noobaa
+    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    rules:
+      - alert: NooBaaBackingStoreSpaceLow
+        expr: >-
+          NooBaa_system_health < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NooBaa (MCG) is reporting degraded health"
+          description: >-
+            Placeholder expression — NooBaa's real capacity/health metric names
+            haven't been confirmed against a live cluster. See README before enabling.
