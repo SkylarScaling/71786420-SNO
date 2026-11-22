@@ -112,9 +112,6 @@ all:
       opentelemetry: { channel: stable }                         # configure_opentelemetry (otel collector)
       tempo:         { channel: stable }                         # configure_opentelemetry (tempo)
       metallb:       { channel: stable }                         # configure_metallb
-      rabbitmq:      { channel: stable, catalog: community }     # configure_rabbitmq
-      postgres:      { channel: v5, catalog: certified }         # configure_postgres
-      keycloak:      { channel: stable }                         # configure_keycloak
       quay:          { channel: stable-3.13 }                    # configure_onprem_quay
 
     # odf-operator's own fixed sub-package list — see configure_mcg's README ("Why
@@ -135,7 +132,6 @@ all:
 
     # --- Other version pins ---
     mirror_registry_version: "2.0.12"   # TODO: re-verify against https://mirror.openshift.com/pub/cgw/mirror-registry/
-    pgadmin_image: "docker.io/dpage/pgadmin4:latest"
     redis_image: "registry.redhat.io/rhscl/redis-6-rhel7"
 
     # --- Bastion RPM lists (single source for sync_bastion_rpms and

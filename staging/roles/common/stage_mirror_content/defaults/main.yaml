@@ -90,9 +90,6 @@ oc_mirror_operator_packages: >-
       { 'name': 'opentelemetry-product', 'channel': operator_catalog.opentelemetry.channel },
       { 'name': 'tempo-product', 'channel': operator_catalog.tempo.channel },
       { 'name': 'metallb-operator', 'channel': operator_catalog.metallb.channel },
-      { 'name': 'rabbitmq-cluster-operator', 'catalog': operator_catalog.rabbitmq.catalog, 'channel': operator_catalog.rabbitmq.channel },
-      { 'name': 'crunchy-postgres-operator', 'catalog': operator_catalog.postgres.catalog, 'channel': operator_catalog.postgres.channel },
-      { 'name': 'rhbk-operator', 'channel': operator_catalog.keycloak.channel },
       { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
     ]
   }}

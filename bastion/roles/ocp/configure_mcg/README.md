@@ -41,9 +41,9 @@ default `vg1-retain`) — standalone NooBaa's default backing store is a PV-pool
 it needs an existing StorageClass capable of satisfying a PVC request, and LVMS is
 the only operator this repo installs that provides one for true SNO. Retain, not the
 shared Delete-reclaim `vg1` default, since this PV-pool holds the actual bytes for
-every S3 bucket in the cluster (including OADP's own backups) — same reasoning as
-`configure_postgres`'s `postgres_storage_class`. Confirmed live: this previously fell
-back to the shared Delete-policy `vg1` default instead.
+every S3 bucket in the cluster (including OADP's own backups), with no separate
+durable copy elsewhere. Confirmed live: this previously fell back to the shared
+Delete-policy `vg1` default instead.
 
 ## What it does
 

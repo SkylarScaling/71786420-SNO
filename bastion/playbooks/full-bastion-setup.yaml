@@ -2,7 +2,8 @@
 # Full bare-metal production rollout, bastion side: provisioning, storage (LVMS +
 # MCG), MetalLB (non-HTTP TCP middleware), logging (LokiStack + Grafana), tracing
 # (OpenTelemetry + Tempo), email alerting, backup/DR (OADP), and the Day 2
-# application platform (RabbitMQ/Postgres/Redis/Keycloak). Assumes the
+# application platform (Redis — RabbitMQ/Postgres/Keycloak are deployed by the
+# application team's own stack). Assumes the
 # staging-produced bundle has already been copied here — run
 # staging/playbooks/full-staging-setup.yaml first, physically carry (or rsync) the
 # resulting tar.gz over, extract it, then run this.

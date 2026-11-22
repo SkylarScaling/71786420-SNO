@@ -63,9 +63,10 @@ This whole cluster is provisioned via IaC (this repo) — re-creating Operators,
 Subscriptions, Deployments, etc. via a Velero restore is redundant; the only thing
 IaC can't regenerate is actual stateful bytes. `oadp_backup_scope: stateful`
 (default) backs up only `oadp_backup_stateful_namespaces`' PV data
-(`includeClusterResources: false`) — defaults to just `postgres`
-(`configure_postgres`'s namespace); add `rabbitmq`/`keycloak`/etc. per-environment if
-their data turns out to matter beyond cache. `openshift-storage` (NooBaa's own
+(`includeClusterResources: false`) — defaults to `[]`, since this repo doesn't deploy
+RabbitMQ/Postgres/Keycloak itself (the application team's own stack does) and so
+doesn't know which namespace(s) hold their data; add them per-environment once
+known. `openshift-storage` (NooBaa's own
 PV-pool PVC) is deliberately never included here — backing up the volume that backs
 the backup bucket itself via Velero/kopia would be circular; NooBaa's object data is
 handled by `roles/common/export_backup_from_noobaa`'s offsite-export relay instead.

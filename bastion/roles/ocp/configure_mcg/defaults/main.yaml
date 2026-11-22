@@ -8,6 +8,6 @@ mcg_channel: "{{ operator_catalog.odf.channel }}"
 mcg_backing_pvc_size: 500Gi
 
 # Retain, not the shared vg1 Delete default — holds every S3 bucket's actual bytes
-# (OADP backups, app data), same reasoning as configure_postgres's
-# postgres_storage_class. Confirmed live: previously fell back to Delete-policy vg1.
+# (OADP backups, app data), which has no separate durable copy elsewhere. Confirmed
+# live: previously fell back to Delete-policy vg1.
 mcg_backing_storage_class: "{{ lvms_retain_storage_class_name | default((lvms_vg_name | default('vg1')) + '-retain') }}"

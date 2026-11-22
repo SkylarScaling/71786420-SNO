@@ -98,9 +98,9 @@ per-environment inventory override.
 
 `roles/common/export_backup_from_noobaa`'s `backup_export_buckets` defaults to just
 `backup_s3_bucket` — the bucket `configure_oadp_backup` writes Velero backups to,
-including the stateful-workload PV data (e.g. Postgres) it captures via kopia.
-Without this, OADP's backups would never actually leave the node. Add
-application-created buckets per-environment if those also need exporting.
+including stateful-workload PV data it captures via kopia. Without this, OADP's
+backups would never actually leave the node. Add application-created buckets
+per-environment if those also need exporting.
 
 Log/metrics export (Loki, cluster observability) is out of scope and not yet built —
 don't assume `backup_egress_mode` covers log forwarding;

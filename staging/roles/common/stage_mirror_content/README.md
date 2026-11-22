@@ -216,11 +216,10 @@ release; don't let the channel pick it implicitly.
 `oc_mirror_operator_packages` (`defaults/main.yaml`) is built at render time from
 `operator_catalog`/`odf_sub_packages` in `staging/inventory/inventory.yaml` — the
 full set this repo's feature roles install: LVM Storage, OADP, cluster logging, the
-ODF operator in standalone MCG mode, Loki/Grafana, OpenTelemetry/Tempo, MetalLB,
-RabbitMQ, Crunchy Postgres, Keycloak, and Quay. Override `operator_catalog`'s entries
-in `staging/inventory/inventory.yaml` to change a channel/catalog, or
-`odf_sub_packages` to change ODF's sub-package list — never add a literal channel
-back into this role's own `defaults/main.yaml`.
+ODF operator in standalone MCG mode, Loki/Grafana, OpenTelemetry/Tempo, MetalLB, and
+Quay. Override `operator_catalog`'s entries in `staging/inventory/inventory.yaml` to
+change a channel/catalog, or `odf_sub_packages` to change ODF's sub-package list —
+never add a literal channel back into this role's own `defaults/main.yaml`.
 
 `oc_mirror_additional_images` (also in `defaults/main.yaml`) is a plain list of
 non-operator image references mirrored alongside the operator catalogs — rendered

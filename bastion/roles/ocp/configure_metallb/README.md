@@ -17,12 +17,13 @@ Installs the MetalLB operator and creates a `MetalLB` CR, an `IPAddressPool`, an
 
 The default OCP Ingress Controller already handles HTTP(S) traffic to applications
 without any VIP — true single-node doesn't need one for API/Ingress. MetalLB exists
-here purely to give middleware services that speak raw TCP (not HTTP) — RabbitMQ/AMQP,
-Postgres, Redis — a routable external IP, since Routes/Ingress can't front non-HTTP(S)
-protocols. Those services themselves (the `Service` objects of `type: LoadBalancer`,
-and the workloads behind them) are expected to be configured by the `configure_rabbitmq`,
-`configure_postgres`, and `configure_redis` roles; this role only provides the
-LoadBalancer IP infrastructure they depend on.
+here purely to give middleware services that speak raw TCP (not HTTP) a routable
+external IP, since Routes/Ingress can't front non-HTTP(S) protocols. Today
+`configure_redis`'s optional `redis_expose_external` is the only `Service` of `type:
+LoadBalancer` this repo itself creates — the application team's own stack (RabbitMQ,
+Postgres, Keycloak) is free to create its own `LoadBalancer` Services against the
+same `IPAddressPool` if it needs this, outside this repo's control. This role only
+provides the LoadBalancer IP infrastructure, not the Services that consume it.
 
 Layer 2 mode (`L2Advertisement`) is used rather than BGP — appropriate for a
 single-switch, single-node bare-metal environment with no routing peer to speak BGP to.
@@ -48,6 +49,6 @@ rejected with `OwnNamespace InstallModeType not supported`. Confirmed live.
 ## Known gaps
 
 - Only a single `IPAddressPool`/`L2Advertisement` pair is created (`middleware-pool`).
-  If RabbitMQ/Postgres/Redis later need separation (e.g. distinct pools per service),
-  extend this role to accept a list of pools instead of one flat
+  If multiple LoadBalancer consumers later need separation (e.g. distinct pools per
+  service), extend this role to accept a list of pools instead of one flat
   `metallb_address_pool`.

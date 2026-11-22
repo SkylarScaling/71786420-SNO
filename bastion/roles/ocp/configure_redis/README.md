@@ -26,9 +26,8 @@ PVC on a single pod. If HA ever becomes a requirement, replace this role's
 StatefulSet with either the community Redis Operator (via a custom
 CatalogSource, since it's not in redhat-operators) or Redis Enterprise
 (separate commercial licensing) — at that point this role's `tasks/main.yaml`
-would be replaced wholesale with a Subscription + custom-resource flow
-matching the pattern used by `configure_rabbitmq`/`configure_postgres`/
-`configure_keycloak`, rather than extended in place.
+would be replaced wholesale with a Subscription + custom-resource flow,
+rather than extended in place.
 
 ## Cross-role dependencies
 
