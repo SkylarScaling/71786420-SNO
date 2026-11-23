@@ -110,6 +110,20 @@ SELinux fcontext **equivalence to `/`** on `bastion_rpm_resolve_installroot` ins
 labeled as if they really lived at that absolute path, regardless of which volume
 it's actually mounted on. Skipped (not failed) if `semanage` isn't installed.
 
+`restorecon` only relabels paths that already exist on disk — it can't label
+something that hasn't been created yet. Since the installroot is wiped and recreated
+empty before this runs, `restorecon -R` on its own has nothing under the top-level
+directory to apply the equivalence to, leaving it at the equivalence-derived `root_t`
+context (the same type the real `/` has) — and `rpmdb_t` (the domain `rpm`/`rpmdb`
+run under) has no generic write/create access there, same as on a real system. That
+caused a confirmed-live failure: `rpm --initdb` denied with an AVC `write` denial on
+the installroot's own top directory when it tried to create `usr/lib/sysimage/rpm/`
+from scratch. Fixed by pre-creating the FHS skeleton (`usr/lib/sysimage/rpm`,
+`var/lib/rpm`, `var/cache/dnf`, `var/lib/dnf`, `var/log`, `etc`) before `restorecon`
+runs, so it has real directories to relabel to their real-path equivalents (e.g.
+`usr/lib/sysimage/rpm` → `rpm_var_lib_t`) ahead of `rpm --initdb`/`dnf --installroot`
+needing to write there.
+
 ## Where the output goes
 
 RPMs land under `{{ mirror_installers_dir }}/bastion-rpms` — the same directory tree
