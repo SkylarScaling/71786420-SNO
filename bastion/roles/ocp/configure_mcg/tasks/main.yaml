@@ -39,6 +39,26 @@
           cluster.ocs.openshift.io/openshift-storage: ""
     merge_type: strategic-merge
 
+# Operator Deployment readiness doesn't guarantee OLM has finished registering the
+# CSV's CRDs — confirmed live: applying StorageCluster immediately after can hit
+# "no matches for kind StorageCluster" even though the operator pod is Ready;
+# rerunning the playbook (by which time the CRD had settled) succeeded.
+- name: Wait for the StorageCluster CRD to be Established
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: storageclusters.ocs.openshift.io
+  register: mcg_storagecluster_crd
+  until: >
+    mcg_storagecluster_crd.resources | length > 0
+    and mcg_storagecluster_crd.resources[0].status.conditions | default([])
+      | selectattr('type', 'equalto', 'Established')
+      | selectattr('status', 'equalto', 'True')
+      | list | length > 0
+  retries: 30
+  delay: 10
+
 - name: Create StorageCluster (standalone MCG mode, no Ceph)
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

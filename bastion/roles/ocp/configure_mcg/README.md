@@ -52,11 +52,13 @@ Delete-policy `vg1` default instead.
 2. Labels the SNO node `cluster.ocs.openshift.io/openshift-storage=''` — required for
    NooBaa's pods to schedule, even in standalone mode (confirmed live; `ocs-operator`
    uses the same node-selection logic regardless of `reconcileStrategy`).
-3. Applies a `StorageCluster` CR with `spec.multiCloudGateway.reconcileStrategy:
+3. Waits for the `StorageCluster` CRD to report `Established` — see "StorageCluster
+   CRD race" below.
+4. Applies a `StorageCluster` CR with `spec.multiCloudGateway.reconcileStrategy:
    standalone`, and waits for `StorageCluster.status.phase == Ready`.
-4. Waits for the `NooBaa` CR `ocs-operator` creates from that `StorageCluster` to
+5. Waits for the `NooBaa` CR `ocs-operator` creates from that `StorageCluster` to
    reach `status.phase == Ready`.
-5. Reads the operator-generated `noobaa-admin` Secret and the NooBaa S3 `Route`, then
+6. Reads the operator-generated `noobaa-admin` Secret and the NooBaa S3 `Route`, then
    exposes `mcg_s3_endpoint`, `mcg_s3_access_key`, `mcg_s3_secret_key` as facts on
    `localhost` (same `delegate_to: localhost` / `delegate_facts: true` pattern
    `deploy_mirror_registry` uses for `mirror_registry_ca_cert`), for downstream roles
@@ -105,6 +107,16 @@ Subscription for every one of these — their workload-level CRs (e.g. `CephClus
 just never get created, but the package-level Subscription is still required for
 install to succeed at all. Removing any of them reproduces the exact
 `ConstraintsNotSatisfiable` bug this list was added to fix.
+
+## StorageCluster CRD race
+
+Confirmed live: the operator Deployment going `Ready` doesn't mean OLM has finished
+registering the CSV's CRDs with the API server yet — applying `StorageCluster`
+immediately afterward failed with "no matches for kind StorageCluster", and simply
+rerunning the playbook (by which point the CRD had settled) succeeded. Rather than
+rely on a rerun, this role now waits for the `storageclusters.ocs.openshift.io` CRD's
+own `Established` condition before applying the CR — the standard Kubernetes signal
+that a CRD is fully registered and ready to accept objects.
 
 ## Known gaps / verify against a live cluster
 
