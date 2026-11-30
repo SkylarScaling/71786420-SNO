@@ -1,0 +1,24 @@
+---
+# Data-driven, same shape as configure_custom_alerts' custom_alert_rule_groups —
+# adding/enabling more storage panels later is a defaults edit, not a template
+# change. Each entry becomes one timeseries panel in a single GrafanaDashboard CR.
+storage_dashboard_panels:
+  - title: "PVC Free Space (%)"
+    enabled: true
+    expr: "(kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes) * 100"
+    unit: percent
+    legend: "{{ '{{' }} persistentvolumeclaim {{ '}}' }}"
+
+  - title: "LVM Volume Group Free Space (%)"
+    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    expr: "(topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) * 100"
+    unit: percent
+    legend: "{{ '{{' }} device_class {{ '}}' }}"
+
+  - title: "NooBaa System Health"
+    enabled: false   # unverified metric name, placeholder — see README "Known gaps"
+    expr: "NooBaa_system_health"
+    unit: none
+    legend: "NooBaa"
+
+storage_dashboard_name: "{{ cluster_name }}-storage-dashboard"

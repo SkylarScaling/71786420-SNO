@@ -1,0 +1,24 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDatasource
+metadata:
+  name: {{ cluster_name }}-prometheus-datasource
+  namespace: {{ grafana_namespace }}
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: "{{ grafana_instance_name }}"
+  datasource:
+    name: Prometheus
+    type: prometheus
+    access: proxy
+    # In-cluster Service, not the external Route — Grafana already runs in-cluster.
+    # tlsSkipVerify is a deliberate simplicity tradeoff for this test harness, not a
+    # production hardening recommendation — see this role's README.
+    url: "https://thanos-querier.openshift-monitoring.svc.cluster.local:9091"
+    jsonData:
+      httpHeaderName1: Authorization
+      tlsSkipVerify: true
+    secureJsonData:
+      httpHeaderValue1: "Bearer {{ _grafana_prometheus_reader_token }}"
+    isDefault: false
+    editable: false

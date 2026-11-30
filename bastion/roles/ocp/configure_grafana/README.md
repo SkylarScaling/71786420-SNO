@@ -1,10 +1,12 @@
 # configure_grafana
 
-Installs the Grafana Operator and a minimal `Grafana` instance wired with `Loki` and
-(optionally) `Tempo` datasources, giving a single pane of glass for logs and traces on
-this SNO test harness.
+## tl;dr
 
-## Dependencies
+Installs the Grafana Operator and a minimal `Grafana` instance wired with `Loki`,
+`Prometheus`, and (optionally) `Tempo` datasources — a single pane of glass for logs,
+metrics, and traces on this SNO test harness.
+
+### To use this correctly:
 
 - **Hard dependency on `roles/ocp/configure_lokistack`**: the Loki datasource assumes
   that role's LokiStack CR (`loki_lokistack_name`, default `{{ cluster_name }}-loki`)
@@ -12,6 +14,25 @@ this SNO test harness.
 - **Soft dependency on `roles/ocp/configure_opentelemetry`**: the Tempo datasource is
   only created when `opentelemetry_tempo_enabled` is true (default), so this role
   doesn't hard-fail when a given environment runs logging without tracing.
+- `roles/ocp/configure_storage_dashboard` depends on this role's Prometheus
+  datasource (by its CR name, `Prometheus`) already existing — run this role first.
+
+## Full Details:
+
+## Prometheus datasource: connecting to platform monitoring
+
+No OCP-native way exists for an external Grafana to read platform Prometheus data
+without going through `thanos-querier` with a bearer token — this role follows the
+standard Red Hat-documented pattern: a ServiceAccount
+(`{{ grafana_instance_name }}-prometheus-reader`) bound to the built-in
+`cluster-monitoring-view` ClusterRole, with a manually-created
+`kubernetes.io/service-account-token` Secret (still supported on OCP for exactly this
+use case) providing a long-lived bearer token. The datasource targets
+`thanos-querier.openshift-monitoring.svc.cluster.local:9091` directly (the in-cluster
+Service, not the external Route — Grafana already runs in-cluster) with
+`tlsSkipVerify: true`. That's a deliberate simplicity tradeoff for this test harness
+— not a production hardening recommendation; a real deployment should trust the
+service-ca bundle instead of skipping verification.
 
 ## Variables
 
