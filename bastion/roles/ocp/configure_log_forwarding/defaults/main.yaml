@@ -4,6 +4,7 @@
 # operator_catalog.loki.channel — update both together.
 logging_channel: "{{ operator_catalog.logging.channel }}"
 log_forward_type: syslog   # syslog | http | kafka — matches your SIEM's intake method
+log_forward_syslog_rfc: RFC5424   # only used when log_forward_type is syslog
 
 # Adds a second output alongside the SIEM one above, sending the same
 # application/infrastructure/audit logs to the in-cluster LokiStack created by

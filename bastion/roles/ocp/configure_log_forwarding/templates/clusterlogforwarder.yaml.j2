@@ -1,3 +1,4 @@
+{% set siem_enabled = (log_forward_endpoint | default('') | length) > 0 %}
 apiVersion: observability.openshift.io/v1
 kind: ClusterLogForwarder
 metadata:
@@ -7,10 +8,15 @@ spec:
   serviceAccount:
     name: log-collector
   outputs:
+{% if siem_enabled %}
     - name: siem-output
       type: {{ log_forward_type }}
       {{ log_forward_type }}:
         url: "{{ log_forward_endpoint }}"
+{% if log_forward_type == 'syslog' %}
+        rfc: {{ log_forward_syslog_rfc | default('RFC5424') }}
+{% endif %}
+{% endif %}
 {% if loki_output_enabled | default(true) %}
     - name: lokistack-output
       type: lokiStack
@@ -21,21 +27,19 @@ spec:
         authentication:
           token:
             from: serviceAccount
+      tls:
+        ca:
+          key: service-ca.crt
+          configMapName: openshift-service-ca.crt
 {% endif %}
   pipelines:
+{% if siem_enabled %}
     - name: forward-to-siem
-      inputRefs:
-        - application
-        - infrastructure
-        - audit
-      outputRefs:
-        - siem-output
+      inputRefs: [application, infrastructure, audit]
+      outputRefs: [siem-output]
+{% endif %}
 {% if loki_output_enabled | default(true) %}
     - name: forward-to-lokistack
-      inputRefs:
-        - application
-        - infrastructure
-        - audit
-      outputRefs:
-        - lokistack-output
+      inputRefs: [application, infrastructure, audit]
+      outputRefs: [lokistack-output]
 {% endif %}
