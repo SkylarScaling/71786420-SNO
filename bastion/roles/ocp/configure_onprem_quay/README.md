@@ -14,6 +14,21 @@ field on the `QuayRegistry` CR (see below) — bump it if that priority ever cha
 Backs Quay's registry storage with an object bucket from the `openshift-storage`
 NooBaa instance `roles/ocp/configure_mcg` provisions — this role must run after it.
 
+## Storage downloads
+
+**Confirmed live**: `FEATURE_PROXY_STORAGE: true` is set so image-pull clients
+download blobs through Quay itself instead of following redirects straight to the
+internal NooBaa S3 service — without it, pulls failed with HTTP 502s because NGINX's
+storage-proxy resolver couldn't resolve the short `*.svc` hostname at all (pod DNS
+search-domain expansion doesn't apply there). The `hostname` field is explicitly
+expanded to the fully-qualified `*.svc.cluster.local` form for the same reason.
+`storage_path: /datastorage/registry` is also required — Quay's `RadosGWStorage`
+driver fails to initialize without it (`TypeError: RadosGWStorage.__init__() missing
+1 required positional argument: 'storage_path'`, confirmed live).
+
+Re-running this role updates the existing config bundle Secret; the Quay Operator
+reconciles the change and rolls out the application pods on its own.
+
 ## What's deliberately turned off to keep this lightweight
 
 - `clair: managed: false` — vulnerability scanning brings its own Postgres-backed
