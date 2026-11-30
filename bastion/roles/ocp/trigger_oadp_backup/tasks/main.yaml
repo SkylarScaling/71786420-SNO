@@ -1,0 +1,48 @@
+---
+# Velero treats an empty/unset includedNamespaces as "all namespaces", not "none" —
+# confirmed live. Warn rather than fail, since configure_oadp_backup's own Schedule
+# has the same behavior today and doesn't fail either.
+- name: Warn if stateful scope has no namespaces configured
+  debug:
+    msg: >-
+      oadp_backup_scope is 'stateful' but oadp_backup_stateful_namespaces is empty —
+      Velero treats an empty includedNamespaces as "all namespaces", so this backup
+      will capture every namespace's resources, not a scoped subset.
+  when:
+    - oadp_backup_scope == 'stateful'
+    - oadp_backup_stateful_namespaces | length == 0
+
+- name: Trigger an ad-hoc Velero Backup
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: backup.yaml.j2
+
+- name: Wait for the ad-hoc backup to finish
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: velero.io/v1
+    kind: Backup
+    namespace: openshift-adp
+    name: "{{ trigger_oadp_backup_name }}"
+  register: _trigger_oadp_backup_status
+  until: >
+    _trigger_oadp_backup_status.resources | length > 0
+    and _trigger_oadp_backup_status.resources[0].status.phase | default('') in ['Completed', 'PartiallyFailed', 'Failed']
+  retries: "{{ trigger_oadp_backup_wait_retries }}"
+  delay: "{{ trigger_oadp_backup_wait_delay }}"
+
+- name: Fail if the backup didn't complete cleanly
+  fail:
+    msg: >-
+      Backup {{ trigger_oadp_backup_name }} finished with phase
+      {{ _trigger_oadp_backup_status.resources[0].status.phase }}, not Completed.
+      Check `oc describe backup {{ trigger_oadp_backup_name }} -n openshift-adp` and
+      the velero pod's own logs for details.
+  when: _trigger_oadp_backup_status.resources[0].status.phase != 'Completed'
+
+- name: Report the completed backup
+  debug:
+    msg:
+      - "Backup {{ trigger_oadp_backup_name }} completed."
+      - "Run bastion/playbooks/export-backup.yaml next to relay this backup's data off the node."
