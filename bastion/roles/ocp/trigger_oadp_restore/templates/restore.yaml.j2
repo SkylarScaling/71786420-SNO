@@ -1,0 +1,14 @@
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: {{ trigger_oadp_restore_name }}
+  namespace: openshift-adp
+spec:
+  backupName: {{ trigger_oadp_restore_backup_name }}
+  restorePVs: {{ trigger_oadp_restore_restore_pvs | lower }}
+{% if trigger_oadp_restore_namespace_mapping %}
+  namespaceMapping:
+{% for src, dest in trigger_oadp_restore_namespace_mapping.items() %}
+    {{ src }}: {{ dest }}
+{% endfor %}
+{% endif %}

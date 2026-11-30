@@ -77,6 +77,7 @@ bastion/
     mirror-refresh.yaml         # standalone content refresh + on-cluster app Quay
     export-backup.yaml          # periodic/on-demand app-S3-data egress out of the bastion
     trigger-backup.yaml         # force an ad-hoc Velero backup now, instead of waiting for the daily Schedule
+    trigger-restore.yaml        # restore from a named Velero backup (DR rehearsal or real recovery)
     upgrade-sno.yaml / simulate-node-failure.yaml
     full-bastion-setup.yaml     # provision + storage + MetalLB + logging + tracing + alerting + backup + Day 2 middleware
     group_vars/all.yaml         # placeholder — overwritten by unpack_bastion_bundle from staging's resolved config

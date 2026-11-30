@@ -1,0 +1,44 @@
+---
+- name: Fail fast if no backup was specified to restore from
+  fail:
+    msg: >-
+      trigger_oadp_restore_backup_name is empty. List available backups with
+      `oc get backups -n openshift-adp --kubeconfig {{ sno_kubeconfig }}` and pass one
+      via -e trigger_oadp_restore_backup_name=<name>.
+  when: trigger_oadp_restore_backup_name | length == 0
+
+- name: Trigger a Velero Restore
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: restore.yaml.j2
+
+- name: Wait for the restore to finish
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: velero.io/v1
+    kind: Restore
+    namespace: openshift-adp
+    name: "{{ trigger_oadp_restore_name }}"
+  register: _trigger_oadp_restore_status
+  until: >
+    _trigger_oadp_restore_status.resources | length > 0
+    and _trigger_oadp_restore_status.resources[0].status.phase | default('') in ['Completed', 'PartiallyFailed', 'Failed']
+  retries: "{{ trigger_oadp_restore_wait_retries }}"
+  delay: "{{ trigger_oadp_restore_wait_delay }}"
+
+- name: Fail if the restore didn't complete cleanly
+  fail:
+    msg: >-
+      Restore {{ trigger_oadp_restore_name }} finished with phase
+      {{ _trigger_oadp_restore_status.resources[0].status.phase }}, not Completed.
+      Check `oc describe restore {{ trigger_oadp_restore_name }} -n openshift-adp` and
+      the velero pod's own logs for details.
+  when: _trigger_oadp_restore_status.resources[0].status.phase != 'Completed'
+
+- name: Report the completed restore
+  debug:
+    msg:
+      - "Restore {{ trigger_oadp_restore_name }} completed, from backup {{ trigger_oadp_restore_backup_name }}."
+      - "Verify restored resources/data before considering this rehearsal successful —"
+      - "this role only confirms Velero's own reported phase, not application health."

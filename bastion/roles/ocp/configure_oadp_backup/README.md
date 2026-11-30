@@ -87,9 +87,12 @@ handled by `roles/common/export_backup_from_noobaa`'s offsite-export relay inste
 Useful for a one-off full-state snapshot before a risky change, but not the
 recommended steady-state default now that stateful-only scope exists.
 
-## Not yet included
+## Triggering an ad-hoc backup or restore
 
-DR restore rehearsal — actually exercising `velero restore create` against a backup
-taken by this schedule and confirming data/resources come back intact — is not
-automated here. Validate manually (or via a dedicated drill role, similar in spirit
-to `roles/ocp/simulate_node_failure`) before relying on this for a real recovery.
+`roles/ocp/trigger_oadp_backup` (`bastion/playbooks/trigger-backup.yaml`) forces a
+one-off backup immediately, instead of waiting for the daily `Schedule`.
+`roles/ocp/trigger_oadp_restore` (`bastion/playbooks/trigger-restore.yaml`) restores
+from a named backup — use `trigger_oadp_restore_namespace_mapping` for a DR rehearsal
+that doesn't overwrite a still-live namespace. Neither role verifies application
+health after restoring — only Velero's own reported phase; confirm the application
+actually comes back correctly yourself.

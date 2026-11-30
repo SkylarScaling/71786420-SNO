@@ -348,14 +348,16 @@ Two independent concerns:
    platform` (disabled by default) restores the previous full-cluster behavior
    (`includedNamespaces: ["*"]`, `oadp_backup_excluded_namespaces`,
    `includeClusterResources: true`) for a one-off full-state snapshot; it isn't the
-   recommended steady state. DR restore rehearsal (actually running
-   `velero restore create` against one of these backups) is not automated — see the
-   role's README. The bucket `backup_s3_bucket` writes to is created by this role via
-   an `ObjectBucketClaim` (exact `bucketName`) — Velero's `aws` plugin doesn't create
-   its target bucket itself. `bastion/roles/ocp/trigger_oadp_backup`
+   recommended steady state. The bucket `backup_s3_bucket` writes to is created by
+   this role via an `ObjectBucketClaim` (exact `bucketName`) — Velero's `aws` plugin
+   doesn't create its target bucket itself. `bastion/roles/ocp/trigger_oadp_backup`
    (`bastion/playbooks/trigger-backup.yaml`) forces an ad-hoc `Backup` immediately,
    rather than waiting for the daily `Schedule` — useful for testing the export relay
-   below without waiting for 02:00.
+   below without waiting for 02:00. `bastion/roles/ocp/trigger_oadp_restore`
+   (`bastion/playbooks/trigger-restore.yaml`) restores from a named backup — set
+   `trigger_oadp_restore_namespace_mapping` for a DR rehearsal that restores into a
+   renamed namespace instead of overwriting the still-live original. Neither trigger
+   role verifies application health post-restore, only Velero's own reported phase.
 2. **External export, off the node entirely**: RAID5 protects against a single disk
    failing; it does nothing for losing the whole chassis. The customer wants the
    OADP backup bucket (and any application-created buckets) exported somewhere off
