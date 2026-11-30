@@ -11,12 +11,12 @@
     api_version: apps/v1
     kind: Deployment
     namespace: openshift-quay
-    name: quay-operator.v{{ quay_channel | regex_replace('^stable-', '') }}.0
+    label_selectors:
+      - operators.coreos.com/quay-operator.openshift-quay
   register: quay_deploy
   until: quay_deploy.resources | length > 0
   retries: 30
   delay: 20
-  ignore_errors: true   # operator deployment name includes a patch version we can't predict exactly
 
 - name: Create an ObjectBucketClaim backed by ODF/NooBaa for Quay's registry storage
   kubernetes.core.k8s:
@@ -68,10 +68,11 @@
     state: present
     template: quayregistry.yaml.j2
 
-# horizontalpodautoscaler stays unmanaged (no autoscaling) but that alone doesn't pin
-# an exact replica count — the operator's own base Deployment default isn't something
-# this role controls directly. Wait for it to exist, then explicitly scale it, so
-# quay_replicas is the actual source of truth rather than an unused default.
+# Replica count comes from the QuayRegistry's own `overrides.replicas` (see
+# quayregistry.yaml.j2), not a manual scale here — Quay's operator reconciles the
+# quay-app Deployment continuously and would overwrite a manual kubectl-scale change
+# on its next pass. Still wait for the Deployment to exist, as a readiness gate for
+# any downstream role expecting Quay to actually be serving.
 - name: Wait for the quay-app Deployment to exist
   kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -79,17 +80,8 @@
     kind: Deployment
     namespace: openshift-quay
     label_selectors:
-      - "quay-component=quay-app"
+      - "quay-component=quay"
   register: quay_app_deploy
   until: quay_app_deploy.resources | length > 0
   retries: 30
   delay: 20
-
-- name: Scale quay-app to quay_replicas
-  kubernetes.core.k8s_scale:
-    kubeconfig: "{{ sno_kubeconfig }}"
-    api_version: apps/v1
-    kind: Deployment
-    namespace: openshift-quay
-    name: "{{ quay_app_deploy.resources[0].metadata.name }}"
-    replicas: "{{ quay_replicas }}"
