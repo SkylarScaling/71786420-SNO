@@ -12,9 +12,11 @@ export (removable media by default, or an automated push via `backup_egress_mode
 - `backup_export_buckets` defaults to just the OADP/Velero backup bucket
   (`backup_s3_bucket`) — add application-created buckets per-environment if those
   also need exporting.
-- **Known gap**: the `rclone` `get_url` requires internet access, which the bastion
-  doesn't have — see the comment in `tasks/main.yaml`; not yet part of the
-  staging-produced bundle the way openshift-install/oc/oc-mirror are.
+- `rclone` is assumed already present at `{{ bin_dir }}/rclone` — `stage_mirror_content`/
+  `unpack_bastion_bundle` stage and extract it, same as `oc`/`openshift-install`.
+  This role used to download it directly on the bastion itself, which has no
+  internet route at all (confirmed live gap) — fixed by moving the download into
+  the bundle pipeline instead.
 - Meant to be run periodically via `bastion/playbooks/export-backup.yaml`, on its own
   schedule, separate from initial cluster setup — see
   [`roles/ocp/configure_mcg_backup_export/README.md`](../../ocp/configure_mcg_backup_export/README.md)
@@ -43,5 +45,5 @@ modes (`internal`, `network`).
   backups, including stateful-workload PV data, would never leave the node. Add
   application-created buckets per-environment if those also need exporting.
 - `backup_export_workspace`: local staging directory on the bastion.
-- `bin_dir`, `rclone_download_url`: same self-contained-binary-download convention
-  used elsewhere in this repo (`stage_mirror_content`'s `oc-mirror` download).
+- `bin_dir`: where `rclone` is expected to already be extracted — same convention
+  used elsewhere in this repo (`stage_mirror_content`/`unpack_bastion_bundle`).

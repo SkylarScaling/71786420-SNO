@@ -151,16 +151,19 @@ credentials `generate_install_config` also merges into `pullSecret` — without 
 nothing on the node can authenticate to pull images from it, which otherwise
 manifests as bootstrapping silently timing out rather than a clear auth error). The
 bastion has no internet route at all (§2), so it can't fetch the
-`mirror-registry`/`oc-mirror`/`openshift-install`/`oc`/`helm` tool tarballs itself
-either — `stage_mirror_content` downloads all of them on the internet-connected
-staging host under `mirror_installers_dir`, and
+`mirror-registry`/`oc-mirror`/`openshift-install`/`oc`/`helm`/`rclone` tool tarballs
+itself either — `stage_mirror_content` downloads all of them on the
+internet-connected staging host under `mirror_installers_dir`, and
 `package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
 the same way they carry the content archive; `deploy_mirror_registry` unarchives
 `mirror-registry`/`oc-mirror` from that bundled local copy, and
-`unpack_bastion_bundle` extracts `openshift-install`/`oc`/`helm` directly into
-`bin_dir`. `helm` isn't used by this automation at all — it's staged purely so the
-application teams have it available as a day-2 tool on the bastion once nothing else
-can fetch it for them. The bundle also carries a minimal oc-mirror cache handoff
+`unpack_bastion_bundle` extracts `openshift-install`/`oc`/`helm`/`rclone` directly
+into `bin_dir`. `helm` isn't used by this automation at all — it's staged purely so
+the application teams have it available as a day-2 tool on the bastion once nothing
+else can fetch it for them. `rclone` **is** used by this repo's own
+`export_backup_from_noobaa`/`push_backup_to_internal_target` (§8) — confirmed live
+gap, those two roles used to download it directly on the bastion itself, which has
+no internet route either. The bundle also carries a minimal oc-mirror cache handoff
 (`release-cache/`) that `deploy_mirror_registry`'s disk-to-mirror push needs for
 `openshift/release`'s per-component images — oc-mirror v2's own archive format never
 includes that content on its own (see `stage_mirror_content`'s README) — and a copy

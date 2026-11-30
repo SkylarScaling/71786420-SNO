@@ -47,38 +47,6 @@
     state: directory
     mode: '0755'
 
-- name: Check for the rclone binary
-  command: "{{ bin_dir }}/rclone version"
-  register: rclone_check
-  failed_when: false
-  changed_when: false
-
-# KNOWN GAP: this downloads rclone directly from the internet, but the bastion is
-# supposed to be fully disconnected (see docs/architectural-decisions.md #2) — this
-# predates the staging/bastion split and was already broken under the original
-# single-controller design the same way. Not fixed here (out of scope for the
-# staging/bastion restructuring): the real fix is to add rclone to
-# package_bastion_bundle/unpack_bastion_bundle's payload, the same way
-# openshift-install/oc/oc-mirror/mirror-registry already travel in the bundle.
-- name: Download and install rclone
-  when: rclone_check.rc != 0
-  block:
-    - name: Download the rclone zip
-      get_url:
-        url: "{{ rclone_download_url }}"
-        dest: /tmp/rclone.zip
-        mode: '0644'
-
-    - name: Extract the rclone binary (flatten the versioned subdirectory the zip contains)
-      shell: "unzip -j -o /tmp/rclone.zip '*/rclone' -d {{ bin_dir }}"
-      args:
-        creates: "{{ bin_dir }}/rclone"
-
-    - name: Make rclone executable
-      file:
-        path: "{{ bin_dir }}/rclone"
-        mode: '0755'
-
 - name: Export each configured bucket from NooBaa to the local workspace
   no_log: true
   command: >

@@ -59,6 +59,14 @@ mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw
 # helm_version is pinned in staging/inventory/inventory.yaml (single source).
 helm_download_url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
 
+# Used by export_backup_from_noobaa/push_backup_to_internal_target on the bastion —
+# confirmed live gap: those roles used to download this directly on the bastion,
+# which has no internet route at all. Moved here so it travels in the bundle like
+# every other tool, same as helm above. Not version-pinned (rclone has no versioned
+# install-time API dependency the way oc/openshift-install do) — same "current"
+# rolling URL this predates the staging/bastion split with.
+rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
+
 # Bare string = default catalog/channel; dict = { name, channel?, catalog? }
 # (redhat|certified|community|marketplace, default redhat).
 #

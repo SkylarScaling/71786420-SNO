@@ -29,16 +29,19 @@ here into `{{ bin_dir }}`) in "mirror to disk" mode to produce a self-contained
 archive under `{{ oc_mirror_workspace }}/archive` — no registry needs to run on this
 host.
 
-Also downloads the raw `oc-mirror`, `mirror-registry`, `openshift-install`, `oc`, and
-`helm` tarballs under `{{ mirror_installers_dir }}` (not just extracting `oc-mirror`
-into `{{ bin_dir }}` for its own use) — the bastion has no internet route at all, so
-it can't fetch any of these itself; `package_bastion_bundle`/`unpack_bastion_bundle`
-carry them over inside the bundle the same way they carry the content archive, and
-`deploy_mirror_registry` unarchives `oc-mirror`/`mirror-registry` from that bundled
-copy. `helm` isn't used by any role in this repo — it's staged purely so the
-application teams have it available as a day-2 tool once the bastion has no other
-way to fetch it (see `unpack_bastion_bundle`'s README for where it lands). See
-`docs/architectural-decisions.md` #1.
+Also downloads the raw `oc-mirror`, `mirror-registry`, `openshift-install`, `oc`,
+`helm`, and `rclone` tarballs under `{{ mirror_installers_dir }}` (not just
+extracting `oc-mirror` into `{{ bin_dir }}` for its own use) — the bastion has no
+internet route at all, so it can't fetch any of these itself;
+`package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
+the same way they carry the content archive, and `deploy_mirror_registry` unarchives
+`oc-mirror`/`mirror-registry` from that bundled copy. `helm` isn't used by any role
+in this repo — it's staged purely so the application teams have it available as a
+day-2 tool once the bastion has no other way to fetch it. `rclone` **is** used by
+this repo's own `export_backup_from_noobaa`/`push_backup_to_internal_target` —
+confirmed live gap, those two roles used to download it directly on the bastion,
+which doesn't have an internet route either (see `unpack_bastion_bundle`'s README
+for where both land). See `docs/architectural-decisions.md` #1.
 
 Runs with `--v2`: `oc-mirror --v1` is deprecated (every v1 run printed its own
 warning: "oc-mirror v1 is deprecated ... will be removed in a future release") and,

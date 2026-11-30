@@ -274,3 +274,18 @@
     extra_opts:
       - "--strip-components=1"
       - "linux-amd64/helm"
+
+# Confirmed live gap: export_backup_from_noobaa/push_backup_to_internal_target used
+# to download this directly on the bastion, which has no internet route — moved
+# here, same as every other tool. rclone's zip nests the binary under a versioned
+# subdirectory (e.g. rclone-v1.68.1-linux-amd64/rclone) — unzip -j flattens it,
+# same extraction command those two roles used to run themselves.
+- name: Extract the rclone binary from the bundled zip (flatten the versioned subdirectory)
+  shell: "unzip -j -o {{ mirror_installers_dir }}/rclone.zip '*/rclone' -d {{ bin_dir }}"
+  args:
+    creates: "{{ bin_dir }}/rclone"
+
+- name: Make rclone executable
+  file:
+    path: "{{ bin_dir }}/rclone"
+    mode: '0755'

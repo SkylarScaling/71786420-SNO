@@ -22,11 +22,11 @@ First task in `bastion/playbooks/provision-sno.yaml` — the bastion-side counte
 of staging's `package_bastion_bundle`. Lays down what the bundle carried: mirrored
 registry content into `mirror_archive_dir`, the installer tarballs/RPMs into
 `mirror_installers_dir`, the release-content oc-mirror cache handoff into
-`oc_mirror_cache_dir` (see below), `openshift-install`/`oc`/`helm` into `bin_dir`,
-the flattened per-environment vars into `bastion/playbooks/group_vars/all.yaml`
-(read by every other playbook in this tree via Ansible's normal `group_vars`
-auto-load), and the relay key into the path that same vars file's `ssh_private_key`
-points at (see below).
+`oc_mirror_cache_dir` (see below), `openshift-install`/`oc`/`helm`/`rclone` into
+`bin_dir`, the flattened per-environment vars into
+`bastion/playbooks/group_vars/all.yaml` (read by every other playbook in this tree
+via Ansible's normal `group_vars` auto-load), and the relay key into the path that
+same vars file's `ssh_private_key` points at (see below).
 
 `helm` isn't used by anything in this repo's own automation — it's extracted here
 purely so the application teams have it available as a day-2 tool on the bastion,
@@ -35,6 +35,15 @@ helm's nests the binary under a `linux-amd64/` subdirectory — `extra_opts:
 ['--strip-components=1', 'linux-amd64/helm']` both flattens it to `{{ bin_dir
 }}/helm` and extracts only that one file, so `LICENSE`/`README.md` don't also land
 in `bin_dir` alongside every other tool's binary.
+
+`rclone` **is** used by this repo's own `export_backup_from_noobaa`/
+`push_backup_to_internal_target`, on the bastion. Confirmed live gap: those two
+roles used to download it directly on the bastion itself, which has no internet
+route at all — fixed by extracting it here instead, the same as every other tool.
+Its zip nests the binary under a versioned subdirectory
+(`rclone-v<version>-linux-amd64/rclone`) — `unzip -j`, not `unarchive`'s
+`extra_opts`, since that's the exact extraction command those two roles already used
+before this fix moved it here.
 
 `oc-mirror`/`mirror-registry` are **not** extracted here — `deploy_mirror_registry`
 already extracts those itself directly from `mirror_installers_dir` (unchanged
