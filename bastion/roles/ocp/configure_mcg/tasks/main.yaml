@@ -19,6 +19,27 @@
   retries: 30
   delay: 20
 
+- name: Read the current Console operator config
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+  register: mcg_console_config
+
+# spec.plugins has no merge key, so a strategic-merge patch replaces the whole list —
+# read the existing list first and add odf-console rather than overwriting it.
+- name: Enable the odf-console plugin
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+    definition:
+      spec:
+        plugins: "{{ (mcg_console_config.resources[0].spec.plugins | default([]) + ['odf-console']) | unique }}"
+    merge_type: strategic-merge
+
 - name: Get the (single) cluster node name
   kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"
