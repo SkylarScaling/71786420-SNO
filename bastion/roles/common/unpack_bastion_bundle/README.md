@@ -22,11 +22,19 @@ First task in `bastion/playbooks/provision-sno.yaml` — the bastion-side counte
 of staging's `package_bastion_bundle`. Lays down what the bundle carried: mirrored
 registry content into `mirror_archive_dir`, the installer tarballs/RPMs into
 `mirror_installers_dir`, the release-content oc-mirror cache handoff into
-`oc_mirror_cache_dir` (see below), `openshift-install`/`oc` into `bin_dir`, the
-flattened per-environment vars into `bastion/playbooks/group_vars/all.yaml` (read by
-every other playbook in this tree via Ansible's normal `group_vars` auto-load), and
-the relay key into the path that same vars file's `ssh_private_key` points at (see
-below).
+`oc_mirror_cache_dir` (see below), `openshift-install`/`oc`/`helm` into `bin_dir`,
+the flattened per-environment vars into `bastion/playbooks/group_vars/all.yaml`
+(read by every other playbook in this tree via Ansible's normal `group_vars`
+auto-load), and the relay key into the path that same vars file's `ssh_private_key`
+points at (see below).
+
+`helm` isn't used by anything in this repo's own automation — it's extracted here
+purely so the application teams have it available as a day-2 tool on the bastion,
+same as every other binary in `bin_dir`. Unlike `openshift-install`/`oc`'s tarballs,
+helm's nests the binary under a `linux-amd64/` subdirectory — `extra_opts:
+['--strip-components=1', 'linux-amd64/helm']` both flattens it to `{{ bin_dir
+}}/helm` and extracts only that one file, so `LICENSE`/`README.md` don't also land
+in `bin_dir` alongside every other tool's binary.
 
 `oc-mirror`/`mirror-registry` are **not** extracted here — `deploy_mirror_registry`
 already extracts those itself directly from `mirror_installers_dir` (unchanged

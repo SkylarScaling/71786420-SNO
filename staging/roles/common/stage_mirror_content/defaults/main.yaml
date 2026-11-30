@@ -54,6 +54,11 @@ oc_mirror_poll_interval: 60
 # https://mirror.openshift.com/pub/cgw/mirror-registry/ periodically).
 mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw/mirror-registry/{{ mirror_registry_version }}/mirror-registry-amd64.tar.gz"
 
+# Not used by any role in this repo — staged purely so the application teams have
+# helm available as a day-2 tool on the otherwise fully-disconnected bastion.
+# helm_version is pinned in staging/inventory/inventory.yaml (single source).
+helm_download_url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+
 # Bare string = default catalog/channel; dict = { name, channel?, catalog? }
 # (redhat|certified|community|marketplace, default redhat).
 #

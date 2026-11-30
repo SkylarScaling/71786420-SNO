@@ -260,3 +260,17 @@
     dest: "{{ bin_dir }}"
     remote_src: true
     mode: '0755'
+
+# Not used by this automation — made available for the application teams' own use.
+# Unlike oc/openshift-install, helm's tarball nests the binary under linux-amd64/, so
+# --strip-components plus naming the one member we want avoids also dropping
+# LICENSE/README.md into bin_dir alongside every other tool's binary.
+- name: Extract the helm binary from the bundled tarball
+  unarchive:
+    src: "{{ mirror_installers_dir }}/helm.tar.gz"
+    dest: "{{ bin_dir }}"
+    remote_src: true
+    mode: '0755'
+    extra_opts:
+      - "--strip-components=1"
+      - "linux-amd64/helm"

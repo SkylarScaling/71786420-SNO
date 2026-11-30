@@ -134,6 +134,7 @@ all:
 
     # --- Other version pins ---
     mirror_registry_version: "2.0.12"   # TODO: re-verify against https://mirror.openshift.com/pub/cgw/mirror-registry/
+    helm_version: "3.16.3"   # TODO: re-verify against https://github.com/helm/helm/releases
     redis_image: "registry.redhat.io/rhscl/redis-6-rhel7"
 
     # --- Bastion RPM lists (single source for sync_bastion_rpms and

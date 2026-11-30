@@ -83,6 +83,14 @@
     dest: "{{ mirror_installers_dir }}/openshift-client-linux.tar.gz"
     mode: '0644'
 
+# Not used by this automation — staged so the application teams have helm available
+# on the bastion, same disconnected-transfer reasoning as the tools above.
+- name: Download the helm tarball
+  get_url:
+    url: "{{ helm_download_url }}"
+    dest: "{{ mirror_installers_dir }}/helm.tar.gz"
+    mode: '0644'
+
 # Split into sync_bastion_rpms (2026-11-17) so its 8+ hour RPM sync can run/re-run
 # independently of this role's own hour-plus oc-mirror step — still imported here so
 # a combined stage-and-package.yaml run produces both in one pass. See that role's
