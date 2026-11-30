@@ -1,0 +1,15 @@
+---
+# On-demand Backup CR, reusing the same scope vars configure_oadp_backup's Schedule
+# uses (role defaults aren't shared across roles, so duplicated here — keep in sync
+# with that role's defaults/main.yaml if those change).
+oadp_backup_scope: stateful
+oadp_backup_stateful_namespaces: []
+oadp_backup_excluded_namespaces:
+  - openshift-adp
+oadp_backup_ttl: "720h0m0s"
+
+trigger_oadp_backup_name: "manual-backup-{{ ansible_date_time.iso8601_basic_short }}"
+
+# How long to wait for the triggered backup to finish before giving up.
+trigger_oadp_backup_wait_retries: 60
+trigger_oadp_backup_wait_delay: 10

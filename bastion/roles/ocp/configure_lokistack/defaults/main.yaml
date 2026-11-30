@@ -1,23 +1,9 @@
 ---
-# Confirmed via `oc-mirror list operators --v1 --catalog
-# registry.redhat.io/redhat/redhat-operator-index:v4.22 --package loki-operator` —
-# stable-6.7 is the current channel for openshift_version 4.22 (this channel string
-# moves with every OCP minor, and sometimes between catalog refreshes within the same
-# minor — confirmed live: stable-6.6, correct when this default was first set, had
-# been dropped from the catalog entirely by the time of a later mirror run, failing
-# oc-mirror outright with no indication from this file that the pin itself was the
-# problem). Re-verify with the same command whenever openshift_version changes, AND
-# periodically even without a version bump.
-#
-# MUST match staging/roles/common/stage_mirror_content/defaults/main.yaml's
-# oc_mirror_operator_packages `loki-operator` entry's `channel` exactly — this value
-# only controls what the Subscription requests at install time; that one controls
-# what oc-mirror actually fetches to disk. A mismatch doesn't fail loudly at either
-# single point: if this is ahead of the mirror, install-time CatalogSource/Subscription
-# resolution hangs with no matching channel in the mirrored catalog; if the mirror
-# pin goes stale first (as happened), oc-mirror itself fails. See that file's own
-# comment and this role's README for the full two-place update procedure.
-loki_channel: stable-6.7
+# Single source is staging/inventory/inventory.yaml's operator_catalog.loki.channel
+# (shared with stage_mirror_content's mirrored pin) — re-verify periodically even
+# without an openshift_version bump, this channel has drifted between catalog
+# refreshes before. See this role's README.
+loki_channel: "{{ operator_catalog.loki.channel }}"
 
 # Smallest documented LokiStack size tier, intended for demo/single-small-node use —
 # NOT for production log volumes. `1x.demo` trades HA/replica count for the smallest
@@ -42,8 +28,20 @@ loki_bucket_name: "{{ cluster_name }}-loki"
 # Namespace shared with configure_log_forwarding's Cluster Logging operator — kept
 # identical so the gateway/query-frontend Services configure_grafana and
 # configure_log_forwarding both reference live in a single namespace on this
-# single-node cluster.
+# single-node cluster. This is where the LokiStack CR/secret/OBC live, NOT where the
+# Loki operator itself installs — see loki_operator_namespace.
 loki_namespace: openshift-logging
+
+# Red Hat's documented namespace for the Loki Operator itself (distinct from
+# loki_namespace, where the LokiStack CR it manages actually lives). Two reasons this
+# can't just be loki_namespace: (1) the Loki Operator's CSV only supports the
+# AllNamespaces InstallMode, which needs its own OperatorGroup with no
+# targetNamespaces; (2) configure_log_forwarding's cluster-logging-operator already
+# owns the one OperatorGroup allowed in openshift-logging (OwnNamespace-scoped) — a
+# second OperatorGroup there fails with TooManyOperatorGroups, the same conflict
+# configure_mcg avoids in openshift-storage by reusing configure_lvms's group instead
+# of creating its own.
+loki_operator_namespace: openshift-operators-redhat
 
 # Block storage class backing LokiStack's own WAL/index PVCs (distinct from the
 # object storage bucket below, which NooBaa provides). Falls back to configure_lvms's

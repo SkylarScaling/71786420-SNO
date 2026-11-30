@@ -29,9 +29,9 @@ thin pool for no real benefit), this role also creates a plain `StorageClass` ob
 (`templates/retain-storageclass.yaml.j2`) with `reclaimPolicy: Retain` that points at
 the **same** underlying device class via topolvm's own `parameters.topolvm.io/
 device-class` field — so it shares `vg1`'s actual storage, just with different
-reclaim semantics. `roles/ocp/configure_postgres` defaults to this class instead of
-`vg1`, since Postgres is the one workload in this repo whose data has no separate
-durable copy elsewhere. Every other block-storage consumer (RabbitMQ, Redis,
-LokiStack, TempoStack) keeps using plain `vg1` — their data is ephemeral/
-re-creatable or itself object-storage-backed, so Delete reclaim is appropriate and
-avoids leaking orphaned volumes.
+reclaim semantics. `roles/ocp/configure_mcg` defaults its backing PVC to this class
+instead of `vg1`, since that PV-pool backs every S3 bucket in the cluster — including
+OADP's own backups — and has no separate durable copy elsewhere. Every other
+block-storage consumer (Redis, LokiStack, TempoStack) keeps using plain `vg1` — their
+data is ephemeral/re-creatable or itself object-storage-backed, so Delete reclaim is
+appropriate and avoids leaking orphaned volumes.

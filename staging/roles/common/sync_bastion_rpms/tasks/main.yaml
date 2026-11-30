@@ -1,6 +1,15 @@
 ---
 # Mirrors the bastion's OS-level RPM dependencies on staging, for offline install on
 # the bastion. See this role's README for the reposync/resolve methods.
+- name: "Debug: show the RPM sync vars in effect"
+  debug:
+    msg:
+      bastion_rpm_sync_method: "{{ bastion_rpm_sync_method }}"
+      mirror_installers_dir: "{{ mirror_installers_dir }}"
+      bastion_rpm_resolve_installroot: "{{ bastion_rpm_resolve_installroot }}"
+      bastion_required_repos: "{{ bastion_required_repos }}"
+  when: debug_vars | default(false)
+
 - name: Ensure the installers directory exists, owned by the connecting user (/opt requires root to create)
   file:
     path: "{{ mirror_installers_dir }}"
@@ -53,12 +62,16 @@
   when: bastion_rpm_sync_method == 'resolve'
   tags: [bastion_prereqs]
 
+# Raw command, not community.general.sefcontext — that module needs the
+# libselinux-python bindings importable from whatever Python interpreter Ansible
+# uses, which isn't guaranteed in a venv (confirmed live: failed when Ansible ran
+# under a venv Python without system SELinux bindings). semanage's own CLI has no
+# such dependency on Ansible's interpreter.
 - name: Give the resolve installroot normal root-filesystem SELinux labeling (resolve method only)
-  community.general.sefcontext:
-    target: "{{ bastion_rpm_resolve_installroot }}"
-    substitute: /
-    ftype: a
-    state: present
+  command: "semanage fcontext -a -e / {{ bastion_rpm_resolve_installroot }}"
+  register: _semanage_fcontext
+  changed_when: "'already' not in (_semanage_fcontext.stderr | default(''))"
+  failed_when: _semanage_fcontext.rc != 0 and 'already' not in _semanage_fcontext.stderr
   become: true
   when:
     - bastion_rpm_sync_method == 'resolve'
@@ -75,8 +88,32 @@
   become: true
   tags: [bastion_prereqs]
 
-# Best-effort: the equivalence above should already label new content correctly at
-# creation time, this just guards against a stale label surviving from before it was set.
+# restorecon only relabels paths that already exist — it can't label something that
+# hasn't been created yet. The installroot starts completely empty, so without this,
+# restorecon below has nothing under the top-level directory to apply the equivalence
+# to, and `rpm --initdb` then has to mkdir usr/lib/sysimage/rpm from scratch itself —
+# which SELinux denies, since rpmdb_t can't create new entries directly under a
+# root_t-labeled directory (confirmed live: AVC denial on the installroot's own top
+# directory, "write"/rpmdb_t/root_t). Pre-creating the FHS paths rpm/dnf need gives
+# restorecon real directories to relabel to their real-path equivalents (e.g.
+# usr/lib/sysimage/rpm -> rpm_var_lib_t), the same way mock seeds its buildroot skeleton
+# before invoking rpm/dnf against it.
+- name: Pre-create the installroot's FHS skeleton so restorecon has real paths to relabel (resolve method only)
+  file:
+    path: "{{ bastion_rpm_resolve_installroot }}/{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - usr/lib/sysimage/rpm
+    - var/lib/rpm
+    - var/cache/dnf
+    - var/lib/dnf
+    - var/log
+    - etc
+  when: bastion_rpm_sync_method == 'resolve'
+  become: true
+  tags: [bastion_prereqs]
+
 - name: Relabel the installroot to pick up the equivalence (resolve method only)
   command: "restorecon -R {{ bastion_rpm_resolve_installroot }}"
   become: true

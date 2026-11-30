@@ -1,5 +1,26 @@
 # stage_mirror_content
 
+## tl;dr
+
+Mirrors OpenShift release + operator content (via `oc-mirror --v2`, "mirror to
+disk") and downloads the install-time binary tarballs, on the internet-connected
+staging host — the first step of the disconnected mirroring pattern.
+
+### To use this correctly:
+
+- `oc_mirror_operator_packages` is built from `operator_catalog`/`odf_sub_packages`
+  in `staging/inventory/inventory.yaml` — edit the channel/catalog there, not this
+  role's `defaults/main.yaml`; it's the single source shared with the matching
+  `roles/ocp/configure_*` role's own `*_channel`/`*_catalog_source` default (see
+  "Operator packages mirrored" below).
+- A nonzero `oc-mirror` exit code alone doesn't mean the run failed — see "Known
+  `oc-mirror --v2` defect: exit code alone isn't a reliable success/failure signal"
+  below before assuming a failed play means a failed mirror.
+- `bastion_rpm_sync_method`/`bastion_packages`/`bastion_required_repos` live in
+  `sync_bastion_rpms` now, not here — see "Bastion RPMs" below.
+
+## Full Details:
+
 First step of the disconnected mirroring pattern (see
 [`docs/architectural-decisions.md`](../../../docs/architectural-decisions.md#2-disconnected-content-mirroring)):
 runs directly on staging (`hosts: localhost` — this automation is executed directly
@@ -37,6 +58,26 @@ push step passes its own `--cache-dir` too. Whether v2 actually resolves the
 signature-verification failure isn't independently confirmed yet — verify against the
 next real bootstrap run; if it doesn't, the gap is in RHCOS's `/etc/containers/
 policy.json` expectations, not this role.
+
+## Known `oc-mirror --v2` defect: exit code alone isn't a reliable success/failure signal
+
+Confirmed live: a run that actually succeeded (logs showed `info: Mirroring
+completed...` and the archive was usable) still had the Ansible task fail outright,
+because `oc-mirror --v2` returned a nonzero exit code anyway — matches Red Hat's own
+documented behavior (KB 7062641, OCPBUGS-49880): a late-stage step (e.g. catalog
+rendering/cleanup, which runs *after* the actual image mirroring completes) can
+return nonzero even though mirroring itself succeeded. Red Hat's guidance is
+explicit: don't rely on the exit status in automated workflows — check the generated
+`mirroring_errors_*.txt` file instead.
+
+`tasks/main.yaml`'s failure handling reflects this: a nonzero `rc` by itself only
+triggers a search for `mirroring_errors_*.txt` under `{{ oc_mirror_workspace
+}}/archive/working-dir/`. If none exists (or it's empty), this is logged as a
+warning and the play continues — the archive-gap scan further down is the real
+correctness check for whether the mirror is actually usable. The play only hard-fails
+if that file exists with real content. Previously, any nonzero `rc` failed the play
+immediately, which — per the bug above — could abort a run that had actually
+succeeded, before the archive-gap scan/self-heal retry ever got a chance to run.
 
 ## Known `oc-mirror --v2` defect: multi-catalog mirror-to-disk can drop a tag's blob
 
@@ -172,28 +213,33 @@ release; don't let the channel pick it implicitly.
 
 ## Operator packages mirrored
 
-`oc_mirror_operator_packages` (role default, see `defaults/main.yaml`) is the full
-set this repo's feature roles install — LVM Storage, OADP, cluster logging, the ODF
-operator in standalone MCG mode, Loki/Grafana, OpenTelemetry/Tempo, MetalLB,
-RabbitMQ, Crunchy Postgres, and Keycloak — each entry either a bare package name
-(default catalog/channel) or a `{name, channel, catalog}` dict where a package needs
-a pinned channel or ships from a non-default operator index. Override this in
-`inventory/<provider>/inventory.yaml`'s vars block to mirror a different set, or trim
-the list if you're not exercising every feature. Set it to `[]` to mirror the
-*entire* operator catalog instead (large and slow).
+`oc_mirror_operator_packages` (`defaults/main.yaml`) is built at render time from
+`operator_catalog`/`odf_sub_packages` in `staging/inventory/inventory.yaml` — the
+full set this repo's feature roles install: LVM Storage, OADP, cluster logging, the
+ODF operator in standalone MCG mode, Loki/Grafana, OpenTelemetry/Tempo, MetalLB, and
+Quay. Override `operator_catalog`'s entries in `staging/inventory/inventory.yaml` to
+change a channel/catalog, or `odf_sub_packages` to change ODF's sub-package list —
+never add a literal channel back into this role's own `defaults/main.yaml`.
+
+`oc_mirror_additional_images` (also in `defaults/main.yaml`) is a plain list of
+non-operator image references mirrored alongside the operator catalogs — rendered
+into `imageset-config.yaml`'s `additionalImages` list verbatim. Use this for images a
+feature role pulls directly (not via an operator Subscription/bundle) that
+`oc-mirror`'s operator-catalog mirroring wouldn't otherwise catch.
 
 ### Updating a mirrored operator's channel
 
-A pinned `channel` in `oc_mirror_operator_packages` and the matching
-`roles/ocp/configure_*`'s own `*_channel` default are two separately-maintained
-values for the same actual requirement — read by two different tools at two
-different times (oc-mirror, on staging, potentially hours/days before install; the
-role's `Subscription` template, on the bastion/cluster, at install time). **Bumping
-one without the other is a real failure mode, confirmed live**: `loki_channel`'s
-`stable-6.6` pin was correct when first set, then silently dropped from the catalog
-by a later mirror run, failing `oc-mirror` outright with the real cause buried in its
-own per-component logs rather than surfaced clearly (see `tasks/main.yaml`'s "Fail if
-the oc-mirror run itself failed" for the error-message improvement that followed).
+A pinned channel in `operator_catalog` is read by two different tools at two
+different times — oc-mirror, on staging, potentially hours/days before install; the
+matching `roles/ocp/configure_*` role's `Subscription` template, on the
+bastion/cluster, at install time — but both now read the **same**
+`operator_catalog.<key>.channel` value from `staging/inventory/inventory.yaml`, so a
+bump only needs one edit. (This used to be a two-file edit, and a real mismatch did
+happen live: `loki_channel`'s `stable-6.6` pin was correct when first set, then
+silently dropped from the catalog by a later mirror run, failing `oc-mirror` outright
+with the real cause buried in its own per-component logs rather than surfaced
+clearly — see `tasks/main.yaml`'s "Fail if the oc-mirror run itself failed" for the
+error-message improvement that followed.)
 
 When a channel needs to change (OCP upgrade, or just re-verifying periodically —
 catalogs can drop older channels even without an `openshift_version` bump):
@@ -201,26 +247,18 @@ catalogs can drop older channels even without an `openshift_version` bump):
 1. Re-run `oc-mirror list operators --v1 --catalog <index>[:vX.Y] --package <name>`
    against the catalog/version actually in use to confirm the real current channel —
    don't assume a channel that worked last time still exists.
-2. Update the entry in `oc_mirror_operator_packages` here.
-3. Update the matching role's own `*_channel` default in the **same change**.
-4. Re-run `stage_mirror_content` (`--tags` isn't scoped finely enough to just the
+2. Update the matching entry in `operator_catalog` (`staging/inventory/inventory.yaml`).
+3. Re-run `stage_mirror_content` (`--tags` isn't scoped finely enough to just the
    mirror step the way `bastion_prereqs` is for RPMs — a channel change needs the
    full "mirror to disk" re-run) before the next install/upgrade.
 
-Currently-pinned entries that need both sides kept in sync: `loki-operator`
-(`configure_lokistack`'s `loki_channel`), `grafana-operator`
-(`configure_grafana`'s `grafana_channel`), `rabbitmq-cluster-operator`
-(`configure_rabbitmq`'s `rabbitmq_operator_channel`), `crunchy-postgres-operator`
-(`configure_postgres`'s `postgres_operator_channel`), and `quay-operator`
-(`configure_onprem_quay`'s `quay_channel`) — each of those roles' own
-`defaults/main.yaml` carries a comment pointing back here.
-
-`quay-operator` was found missing from this list entirely while documenting this
-(its `Subscription` is templated by `configure_onprem_quay`, but nothing had ever
-mirrored it) — added as part of the same fix. Worth treating this as a prompt to spot
-check: any `roles/ocp/configure_*` role that creates a `Subscription`/`CatalogSource`
-needs a corresponding entry here, bare or pinned; there's no automated check tying
-the two together.
+`quay-operator` was found missing from `oc_mirror_operator_packages` entirely while
+documenting the old two-file-edit pattern (its `Subscription` is templated by
+`configure_onprem_quay`, but nothing had ever mirrored it) — fixed by adding a
+`quay` entry to `operator_catalog`. Worth treating this as a prompt to spot check:
+any `roles/ocp/configure_*` role that creates a `Subscription`/`CatalogSource` needs
+a corresponding `operator_catalog` entry; there's no automated check tying the two
+together.
 
 Before any of that, hardens sshd's `ClientAliveInterval`/`ClientAliveCountMax` on this
 host (paired with `ServerAliveInterval`/`ControlPersist` in `playbooks/ansible.cfg`) —
@@ -239,8 +277,9 @@ that's missing those entries, merge them in before running this role.
 ## Bastion RPMs — now `sync_bastion_rpms`
 
 Mirroring the bastion's own OS-level RPM dependencies (`bastion_packages`/
-`bastion_required_repos`, `reposync`/`resolve` via `bastion_rpm_sync_method`) used to
-be a tagged (`bastion_prereqs`) block directly in this role's `tasks/main.yaml`. Split
+`bastion_required_repos`, pinned in `staging/inventory/inventory.yaml`,
+`reposync`/`resolve` via `bastion_rpm_sync_method`) used to be a tagged
+(`bastion_prereqs`) block directly in this role's `tasks/main.yaml`. Split
 out into its own `sync_bastion_rpms` role on 2026-11-17, at customer request: a full
 `reposync` can run 8+ hours on its own, and the customer wanted to run/re-run it
 independently of this role's separate, also-hours-long oc-mirror "mirror to disk"

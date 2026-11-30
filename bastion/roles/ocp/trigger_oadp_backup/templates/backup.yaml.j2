@@ -1,0 +1,24 @@
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: {{ trigger_oadp_backup_name }}
+  namespace: openshift-adp
+spec:
+{% if oadp_backup_scope == 'platform' %}
+  includedNamespaces:
+    - "*"
+  excludedNamespaces:
+{% for ns in oadp_backup_excluded_namespaces %}
+    - {{ ns }}
+{% endfor %}
+  includeClusterResources: true
+{% else %}
+  includedNamespaces:
+{% for ns in oadp_backup_stateful_namespaces %}
+    - {{ ns }}
+{% endfor %}
+  includeClusterResources: false
+{% endif %}
+  snapshotVolumes: true
+  defaultVolumesToFsBackup: true
+  ttl: {{ oadp_backup_ttl }}

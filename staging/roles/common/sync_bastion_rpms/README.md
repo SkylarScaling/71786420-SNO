@@ -1,5 +1,24 @@
 # sync_bastion_rpms
 
+## tl;dr
+
+Mirrors the bastion's OS-level RPM dependencies on staging, since the bastion has no
+internet route of its own.
+
+### To use this correctly:
+
+- `bastion_rpm_sync_method`/`bastion_packages`/`bastion_required_repos` are pinned
+  once in `staging/inventory/inventory.yaml` (single source, shared with
+  `configure_bastion_services` — no more keeping two copies in sync by hand).
+- Set `debug_vars: true` (inventory.yaml) to print the RPM sync vars in effect
+  (`bastion_rpm_sync_method`, `mirror_installers_dir`,
+  `bastion_rpm_resolve_installroot`, `bastion_required_repos`) before syncing.
+- Don't add `mirror_installers_dir`/`bastion_rpm_resolve_installroot` overrides to
+  the shared `inventory.yaml` expecting them to reach the bastion — they're blocked
+  from propagating (see `package_bastion_bundle`'s README).
+
+## Full Details:
+
 Mirrors the bastion's own OS-level RPM dependencies (`dnsmasq`, `httpd`, `tmux`,
 `bind-utils`, `nmstate` by default) on the internet-connected staging host, for
 offline install on the bastion — which has no internet route to reach RHUI/dnf repos
@@ -57,18 +76,18 @@ wanted to run/re-run that independently of the separate, also-hours-long oc-mirr
   Downloads into a single flat directory and needs `createrepo_c` (installed from
   `bastion_required_repos` itself) to turn it into a real repo afterward.
 
-**`bastion_rpm_sync_method` must match between staging and the bastion** (this role's
-copy and `configure_bastion_services`'s copy) — a mismatch doesn't fail loudly on its
-own; `configure_bastion_services` just looks for repo metadata in the wrong place and
-fails with a `repodata not found` guidance message.
+**`bastion_rpm_sync_method`/`bastion_packages`/`bastion_required_repos` are single-sourced
+in `staging/inventory/inventory.yaml`** — this role and `configure_bastion_services`
+both consume the same values, so the two copies can no longer drift out of sync with
+each other.
 
 `bastion_required_repos` must already be attached to *this* staging host's
 subscription (just not necessarily enabled by default) — passed as `--enablerepo` on
 the `reposync`/`download` command itself rather than toggled host-wide via
 `subscription-manager`, so this role doesn't leave staging's own repo configuration
 changed as a side effect. Keep this list, and the RHEL major version staging/the
-bastion are actually provisioned from, in sync with `configure_bastion_services`'s own
-copy on the bastion side.
+bastion are actually provisioned from, in sync with the real subscriptions attached
+to both hosts.
 
 **`bastion_rpm_reposync_max_parallel_downloads`** (default `10`) sets `reposync`'s
 `--setopt=max_parallel_downloads`. dnf's own default (3, even with multiple
@@ -90,6 +109,20 @@ SELinux fcontext **equivalence to `/`** on `bastion_rpm_resolve_installroot` ins
 — the same technique `mock`'s own policy uses for build roots — so its contents get
 labeled as if they really lived at that absolute path, regardless of which volume
 it's actually mounted on. Skipped (not failed) if `semanage` isn't installed.
+
+`restorecon` only relabels paths that already exist on disk — it can't label
+something that hasn't been created yet. Since the installroot is wiped and recreated
+empty before this runs, `restorecon -R` on its own has nothing under the top-level
+directory to apply the equivalence to, leaving it at the equivalence-derived `root_t`
+context (the same type the real `/` has) — and `rpmdb_t` (the domain `rpm`/`rpmdb`
+run under) has no generic write/create access there, same as on a real system. That
+caused a confirmed-live failure: `rpm --initdb` denied with an AVC `write` denial on
+the installroot's own top directory when it tried to create `usr/lib/sysimage/rpm/`
+from scratch. Fixed by pre-creating the FHS skeleton (`usr/lib/sysimage/rpm`,
+`var/lib/rpm`, `var/cache/dnf`, `var/lib/dnf`, `var/log`, `etc`) before `restorecon`
+runs, so it has real directories to relabel to their real-path equivalents (e.g.
+`usr/lib/sysimage/rpm` → `rpm_var_lib_t`) ahead of `rpm --initdb`/`dnf --installroot`
+needing to write there.
 
 ## Where the output goes
 

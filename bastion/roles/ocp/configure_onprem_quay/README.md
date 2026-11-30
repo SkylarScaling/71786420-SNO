@@ -26,10 +26,10 @@ NooBaa instance `roles/ocp/configure_mcg` provisions — this role must run afte
   see "Known gaps" below for why this needs an explicit scale task rather than a CR
   field.
 - **Kept as the operator's own managed, single-instance Postgres+Redis** for Quay's
-  metadata/build-log DB, rather than sharing `configure_postgres`/`configure_redis`
-  (the application's own instances) — deliberately not coupling Quay's availability
-  to the application database's, even though sharing would save a bit more
-  footprint. Revisit if resource pressure becomes a real constraint.
+  metadata/build-log DB, rather than sharing any database the application stack
+  brings with it — deliberately not coupling Quay's availability to the
+  application's own database, even though sharing would save a bit more footprint.
+  Revisit if resource pressure becomes a real constraint.
 
 ## Known gaps in this scaffold
 

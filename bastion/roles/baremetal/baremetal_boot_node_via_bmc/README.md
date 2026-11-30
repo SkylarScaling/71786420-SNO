@@ -1,5 +1,21 @@
 # baremetal_boot_node_via_bmc
 
+## tl;dr
+
+Mounts the agent ISO via BMC virtual media (Redfish) and power-cycles the node.
+
+### To use this correctly:
+
+- Set `bmc_address`/`bmc_username`/`bmc_password`/`iso_http_url` in inventory —
+  this role fails fast if any are missing.
+- If `VirtualMediaInsert` fails with `"VirtualMedia resource not found"`, set
+  `bmc_virtual_media_category: Systems` (default `Manager`) — a known firmware
+  variance across iDRAC9/10 versions.
+- Set `debug_vars: true` (inventory.yaml) to print the BMC vars in effect
+  (excluding credentials) before the Redfish calls run.
+
+## Full Details:
+
 Mounts the agent ISO via BMC virtual media and power-cycles the node to boot it —
 confirmed against Dell iDRAC9/10 (the target hardware, PowerEdge R7725), which
 implements standard Redfish with no vendor-specific payload beyond naming the
@@ -23,7 +39,13 @@ full-setup run.
    `bmc_boot_mode` (`Uefi` by default — set `Legacy` if the server's configured boot
    mode doesn't match).
 3. `PowerForceRestart`, then poll `GetSystemInfo` until `PowerState == 'On'`
-   (20 retries × 15s) before handing off.
+   (20 retries × 15s) before handing off. The `until` condition pipes
+   `redfish_facts.system.entries` through `default([])` before filtering —
+   without it, a poll where that path isn't populated yet (e.g. a transient BMC
+   response right after the power command) makes the condition template itself
+   raise (`'dict object' has no attribute 'redfish_facts'`), which aborts the task
+   immediately instead of retrying. Confirmed live against real iDRAC hardware —
+   same failure mode as `wait_for_sno_install`'s `ClusterVersion` wait.
 
 Agent-based install takes it from there (boots the ISO, applies
 `agent-config.yaml`/`install-config.yaml`, starts the assisted-installer service) —

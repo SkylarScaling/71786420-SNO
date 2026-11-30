@@ -1,20 +1,13 @@
 ---
-# odf-operator's channel. "stable" (no major.minor suffix) doesn't exist on this
-# package — confirmed live against the mirrored redhat-operator-index for
-# openshift_version 4.22 (`oc get packagemanifest odf-operator -o
-# jsonpath='{.status.channels[*].name}'` -> stable-4.21 stable-4.22), which left the
-# Subscription permanently ConstraintsNotSatisfiable. Tied to openshift_version, same
-# as configure_lvms's lvms_channel — re-verify with the same packagemanifest lookup
-# when openshift_version changes.
-mcg_channel: stable-4.22
+# odf-operator's channel — single source is staging/inventory/inventory.yaml's
+# operator_catalog.odf.channel (shared with stage_mirror_content's mirrored pin).
+mcg_channel: "{{ operator_catalog.odf.channel }}"
 
-# Sized to fit comfortably under the hardware RAID5 array's usable capacity, with
-# headroom left for LVMS-backed PVs used by other workloads on the same volume group.
-# Override per-environment in inventory — this default is a placeholder, not a sizing
-# recommendation for any specific array.
+# Placeholder sized for the hardware RAID5 array with headroom for other LVMS PVs —
+# override per-environment.
 mcg_backing_pvc_size: 500Gi
 
-# Cross-role default reference, same pattern as configure_onprem_quay's
-# quay_storage_class: fall back to configure_lvms's default VG name so this role
-# "just works" against the default LVMS setup, but still override-able per-environment.
-mcg_backing_storage_class: "{{ lvms_vg_name | default('vg1') }}"
+# Retain, not the shared vg1 Delete default — holds every S3 bucket's actual bytes
+# (OADP backups, app data), which has no separate durable copy elsewhere. Confirmed
+# live: previously fell back to Delete-policy vg1.
+mcg_backing_storage_class: "{{ lvms_retain_storage_class_name | default((lvms_vg_name | default('vg1')) + '-retain') }}"

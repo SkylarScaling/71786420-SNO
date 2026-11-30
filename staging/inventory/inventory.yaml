@@ -17,6 +17,11 @@ all:
     infra_provider: baremetal   # This repo is bare-metal only.
     base_domain: example.com     # TODO: override per environment
 
+    # --- Debugging ---
+    # Prints resolved values of key vars at several points in both staging's and the
+    # bastion's automation, to confirm what's actually in effect vs. what's expected.
+    debug_vars: false
+
     # --- Credentials / keys ---
     ssh_key: "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
     ssh_private_key: "~/.ssh/id_ed25519"
@@ -85,7 +90,9 @@ all:
     # --- Backup/log export egress (roles/ocp/configure_mcg_backup_export) ---
     # Relays staged S3 data out to a real external target via staging. See
     # docs/bare-metal-architecture.md §8.
-    backup_egress_mode: both   # network | media | both — this customer wants both available
+    backup_egress_mode: internal   # network | media | both | internal — testing the internal on-prem path today
+    backup_internal_target_type: local
+    backup_internal_target_path: ""   # TODO: real already-mounted path on the bastion (NFS/CIFS/USB mount point)
     backup_external_s3_endpoint: ""   # TODO: real external S3 target
     backup_external_s3_bucket: ""     # TODO
     backup_external_s3_access_key: "" # TODO — move to ansible-vault before committing a real value
@@ -93,6 +100,57 @@ all:
 
     # --- Log forwarding target ---
     log_forward_endpoint: "https://siem.example.com:9200"
+
+    # --- Operator catalog pins (single source for oc-mirror on staging AND every
+    # Subscription on the bastion — see stage_mirror_content's and each
+    # roles/ocp/configure_*'s README for how this is consumed). Update here only. ---
+    operator_catalog:
+      lvms:          { channel: stable-4.22 }                    # configure_lvms
+      oadp:          { channel: stable }                         # configure_oadp_backup
+      logging:       { channel: stable-6.7 }                     # configure_log_forwarding (cluster-logging)
+      odf:           { channel: stable-4.22 }                    # configure_mcg (odf-operator + sub-packages below)
+      loki:          { channel: stable-6.7 }                     # configure_lokistack
+      grafana:       { channel: v5, catalog: community }         # configure_grafana
+      opentelemetry: { channel: stable }                         # configure_opentelemetry (otel collector)
+      tempo:         { channel: stable }                         # configure_opentelemetry (tempo)
+      metallb:       { channel: stable }                         # configure_metallb
+      quay:          { channel: stable-3.13 }                    # configure_onprem_quay
+
+    # odf-operator's own fixed sub-package list — see configure_mcg's README ("Why
+    # odf-operator needs so many sub-packages mirrored"). All pinned to
+    # operator_catalog.odf.channel.
+    odf_sub_packages:
+      - ocs-operator
+      - mcg-operator
+      - rook-ceph-operator
+      - odf-csi-addons-operator
+      - cephcsi-operator
+      - odf-dependencies
+      - odf-prometheus-operator
+      - recipe
+      - ocs-client-operator
+      - ocs-tls-profiles
+      - odf-external-snapshotter-operator
+
+    # --- Other version pins ---
+    mirror_registry_version: "2.0.12"   # TODO: re-verify against https://mirror.openshift.com/pub/cgw/mirror-registry/
+    redis_image: "registry.redhat.io/rhscl/redis-6-rhel7"
+
+    # --- Bastion RPM lists (single source for sync_bastion_rpms and
+    # configure_bastion_services — see sync_bastion_rpms' README) ---
+    bastion_rpm_sync_method: reposync
+    bastion_packages:
+      - dnsmasq
+      - httpd
+      - tmux
+      # Provides `dig`, used by deploy_mirror_registry's DNS pre-flight check.
+      - bind-utils
+      # Provides nmstatectl, required by openshift-install agent create image.
+      - nmstate
+      - chrony
+    bastion_required_repos:
+      - rhel-10-for-x86_64-baseos-rpms
+      - rhel-10-for-x86_64-appstream-rpms
   hosts:
     localhost:
       ansible_connection: local

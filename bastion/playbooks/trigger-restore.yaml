@@ -1,0 +1,13 @@
+---
+# On-demand Velero Restore trigger — restores from a named Backup, for DR restore
+# rehearsal or actual recovery. See roles/ocp/trigger_oadp_restore/README.md —
+# especially trigger_oadp_restore_namespace_mapping, to avoid clobbering a still-live
+# namespace during a rehearsal.
+- name: Trigger a Velero restore from a backup
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [trigger_oadp_restore]
+  tasks:
+    - include_role:
+        name: trigger_oadp_restore

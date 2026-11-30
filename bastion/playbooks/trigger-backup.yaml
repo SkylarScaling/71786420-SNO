@@ -1,0 +1,13 @@
+---
+# On-demand Velero Backup trigger — forces a backup immediately rather than waiting
+# for configure_oadp_backup's daily Schedule to fire. Useful before testing the
+# export relay (bastion/playbooks/export-backup.yaml), so there's actually something
+# in backup_s3_bucket to export. See roles/ocp/trigger_oadp_backup/README.md.
+- name: Trigger an on-demand Velero backup
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [trigger_oadp_backup]
+  tasks:
+    - include_role:
+        name: trigger_oadp_backup

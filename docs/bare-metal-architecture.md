@@ -45,7 +45,7 @@ task at a time.
 | NTP server reachable from the SNO node/bastion network | `ntp_server` — §9 |
 | SMTP relay reachable from the cluster network | `alert_smtp_host`/`alert_email_to` — `configure_alerting` assumes direct reachability, it doesn't stand up a relay |
 | MetalLB address pool: a contiguous, routable, reserved IP range on the machine network | `metallb_address_pool` — §5; non-HTTP TCP middleware only |
-| External S3 target (endpoint, bucket, credentials), only if `backup_egress_mode: network` or `both` | `backup_external_s3_*` — §8 |
+| External backup target (S3, SMB, SFTP, or already-mounted local path), only if `backup_egress_mode: network` or `both` | `backup_external_target_type` + per-type vars — §8 |
 | Outbound firewall egress from the staging host to Red Hat's content sources | `registry.redhat.io`, `quay.io`, `mirror.openshift.com`, `console.redhat.com` and friends — §3; the bastion and SNO node need no egress at all |
 | A way to physically carry the bastion bundle from staging to the bastion | Removable media by default (`bastion_transfer_method: media`); a network path between the two hosts only if `rsync` is opted into instead — §2 |
 
@@ -166,7 +166,11 @@ otherwise only ever lives on staging.
 
 The bastion's own OS packages (`dnsmasq`/`httpd`, installed by
 `bastion/roles/common/configure_bastion_services`) go through a related but
-**separate** path: `staging/roles/common/sync_bastion_rpms` (split out of
+**separate** path: `bastion_packages`/`bastion_required_repos`/
+`bastion_rpm_sync_method` are pinned once in `staging/inventory/inventory.yaml`
+(single source for both `sync_bastion_rpms` and `configure_bastion_services`, which
+otherwise had no way to stay in sync with each other).
+`staging/roles/common/sync_bastion_rpms` (split out of
 `stage_mirror_content` on 2026-11-17, at customer request — a full `reposync` can run
 8+ hours on its own, and the customer wanted to run/re-run it independently of the
 separate, also-hours-long oc-mirror "mirror to disk" step) mirrors each of
@@ -189,14 +193,17 @@ against each local repo's own metadata (`disablerepo: '*'`), since a direct `dnf
 install` on the bastion itself fails (RHUI has no route either) — regardless of
 which playbook most recently refreshed `bastion-rpms/`.
 
-`oc_mirror_operator_packages` (role default in `stage_mirror_content`) controls which
-operators get mirrored — entries are either a bare package name (default catalog
-channel) or a `{name, channel}` dict to pin a non-default channel, or a
-`{name, channel, catalog}` dict when a package ships from a different operator index
-(`certified`/`community`/`marketplace` rather than the default `redhat` index — see
-the role's `defaults/main.yaml` for the confirmed values used by the roles below).
-Every feature role below that installs an operator needs its package present in this
-list with a matching channel/catalog.
+`oc_mirror_operator_packages` (`stage_mirror_content`'s default) controls which
+operators get mirrored, built from `operator_catalog`/`odf_sub_packages` —
+pinned once in `staging/inventory/inventory.yaml`, the single source for both what
+oc-mirror fetches on staging and what each `bastion/roles/ocp/configure_*` role's own
+`*_channel`/`*_catalog_source` default requests at install time. Each
+`operator_catalog` entry has a `channel` and, for packages shipping outside the
+default `redhat` index, a `catalog` (`certified`/`community`/`marketplace`) — see
+`staging/inventory/inventory.yaml` for the confirmed values used by the roles below.
+Every feature role below that installs an operator has a corresponding
+`operator_catalog` entry; update that entry only, never a role's own
+`defaults/main.yaml`.
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the
@@ -206,7 +213,7 @@ cluster's three *default* CatalogSources (`redhat-operators`/`community-operator
 live: left alone, those CatalogSource pods sit in `Init:ImagePullBackOff` forever and
 every Subscription just never resolves. `bastion/roles/ocp/
 configure_mirror_catalog_sources` (called once, right after the kubeconfig first
-exists — the last step of `provision-sno.yaml`) fixes this: it applies the
+exists) fixes this: it applies the
 `ImageDigestMirrorSet`/`ImageTagMirrorSet`/release-signature manifests oc-mirror v2
 already generates under `{{ mirror_archive_dir }}/working-dir/cluster-resources/`,
 disables OperatorHub's managed default sources (`disableAllDefaultSources: true` —
@@ -218,6 +225,11 @@ unmodified. It also waits for the resulting MachineConfigPool rollout (the IDMS/
 content only takes effect once `/etc/containers/registries.conf` is re-rendered on
 the node) before returning, so the Subscription tasks that immediately follow don't
 race it.
+
+`bastion/roles/common/check_cluster_health` runs last in `provision-sno.yaml`,
+after that CatalogSource fixup: it checks ClusterOperators/Nodes/
+MachineConfigPools/Pods, prints a pass/fail summary, and prints the equivalent
+`oc` commands for the customer to re-check cluster health manually at any time.
 
 `package_bastion_bundle` and (for backup export, §8) `package_staging_bundle`
 default to physical media precisely because no live network path between staging and
@@ -234,8 +246,8 @@ on-cluster Quay for application images going forward — the bastion's
 `clair`/`mirror` components unmanaged) — no availability requirement at this scale,
 and a smaller footprint matters more than registry redundancy on a true SNO. Keeps
 its own dedicated single-instance Postgres+Redis (operator-managed) rather than
-sharing the application's `configure_postgres`/`configure_redis`, to avoid coupling
-Quay's availability to the application database's.
+sharing any database the application stack brings with it, to avoid coupling Quay's
+availability to the application's own database.
 
 ## 4. Storage
 
@@ -255,23 +267,26 @@ facts for every other role that needs an S3 bucket (Loki, Tempo, the backup expo
 relay, and the application itself via its connectors).
 
 **Storage classes**: `configure_lvms` creates two — `vg1` (LVMS's own, `Delete`
-reclaim, immutable) used by RabbitMQ, Redis, LokiStack, TempoStack, and MCG's own
-backing PVC; and `vg1-retain` (a plain `StorageClass` pointed at the same underlying
-`vg1` device class via topolvm's `topolvm.io/device-class` parameter, `Retain`
-reclaim), defaulted to by `bastion/roles/ocp/configure_postgres` only — Postgres is the one
-workload here whose data has no separate durable copy elsewhere, so Retain closes the
-gap between `configure_oadp_backup`'s backup windows. See `configure_lvms`'s README.
+reclaim, immutable) used by Redis, LokiStack, TempoStack, and MCG's own backing PVC;
+and `vg1-retain` (a plain `StorageClass` pointed at the same underlying `vg1` device
+class via topolvm's `topolvm.io/device-class` parameter, `Retain` reclaim), defaulted
+to by `bastion/roles/ocp/configure_mcg`'s backing PVC — that PV-pool backs every S3
+bucket in the cluster (including OADP's own backups) and has no separate durable copy
+elsewhere, so Retain closes the gap between `configure_oadp_backup`'s backup windows.
+See `configure_lvms`'s README.
 
 ## 5. Networking
 
 - **Application HTTP(S) ingress**: the default OCP Ingress Controller. SNO's single
   node IP serves this role directly — there is no API/Ingress VIP anywhere in this
   repo.
-- **Non-HTTP TCP middleware** (AMQP, Postgres, Redis): `bastion/roles/ocp/configure_metallb`
+- **Non-HTTP TCP middleware** (Redis): `bastion/roles/ocp/configure_metallb`
   provisions an `IPAddressPool` (`metallb_address_pool`, a customer-provided
-  range/CIDR) + `L2Advertisement`, consumed by `configure_rabbitmq`/
-  `configure_postgres`/`configure_redis`'s optional `type: LoadBalancer` Services
-  (`*_expose_external`, default `false`/ClusterIP).
+  range/CIDR) + `L2Advertisement`, consumed by `configure_redis`'s optional `type:
+  LoadBalancer` Service (`redis_expose_external`, default `false`/ClusterIP) — the
+  only `LoadBalancer` Service this repo itself creates. The application team's own
+  stack (RabbitMQ/Postgres/Keycloak) is free to create its own `LoadBalancer`
+  Services against the same pool if needed, outside this repo's control.
 - **NIC bonding / switch topology**: `bastion/roles/baremetal/baremetal_generate_agent_iso`
   selects via `sno_network_topology` — `single_switch` (default): one NIC per
   function, no bonding, matching the production default topology. `dual_switch`
@@ -291,21 +306,21 @@ gap between `configure_oadp_backup`'s backup windows. See `configure_lvms`'s REA
 | External SIEM forwarding | `bastion/roles/ocp/configure_log_forwarding` | `ClusterLogForwarder` has two outputs side by side: a `lokiStack` output (`loki_output_enabled`, default `true`) — the production path — and an external syslog output (`log_forward_endpoint`). **The syslog output is a placeholder, not production-ready**: the real external SIEM target and its auth model (token vs. mTLS) aren't finalized, and the RBAC it needs isn't wired up yet (see role README). |
 | Application tracing | `bastion/roles/ocp/configure_opentelemetry` | OpenTelemetry Collector (OTLP receiver) + Tempo, S3-backed via `configure_mcg`. Gives the application an OTLP endpoint to send traces to. |
 | Email alerting | `bastion/roles/ocp/configure_alerting` | Patches the cluster Alertmanager config with an email receiver pointed at a customer-provided SMTP server (`alert_smtp_host`/`alert_email_to`). **Assumes direct network reachability** — same site, not internet; this role doesn't stand up a relay. Known limitation: replaces rather than merges any existing custom Alertmanager config (see role README). |
+| Custom alert rules | `bastion/roles/ocp/configure_custom_alerts` | Data-driven `PrometheusRule` CRs applied to `openshift-monitoring` (platform Prometheus, no User Workload Monitoring needed) via the `custom_alert_rule_groups` list var — add a new alert domain by appending a list entry, not by writing a new role. Ships a `storage` group (enabled by default, single-node-tightened PVC-fill threshold) plus `storage-lvms`/`storage-noobaa` groups shipped `enabled: false` pending live-cluster confirmation of their metric names — see role README. |
 
 ## 7. Day 2 application platform
 
-The customer is handed a fully working application, not a bare cluster — this repo
-deploys its middleware too:
+RabbitMQ, Postgres, and Keycloak (and their operators) are deployed and managed by
+the application team's own stack — out of scope for this repo, which only provisions
+the platform (storage, networking, backup, observability, alerting) they run on top
+of. This repo mirrors none of their operators and creates none of their CRs.
 
 | Component | Role | Notes |
 |---|---|---|
-| Message queue | `bastion/roles/ocp/configure_rabbitmq` | RabbitMQ Cluster Operator, confirmed shipping from `community-operators` (not `redhat-operators`), channel `stable`. |
-| Database | `bastion/roles/ocp/configure_postgres` | Crunchy PGO, confirmed shipping from `certified-operators` (not `redhat-operators`), channel `v5`, plus a plain pgAdmin Deployment (pgAdmin has no operator). pgAdmin's container image isn't covered by `oc_mirror_operator_packages` (that's operator-catalog-only) — needs separate image-mirroring handling, not yet solved (see role README). |
 | Cache | `bastion/roles/ocp/configure_redis` | Plain StatefulSet, **no operator** (Redis Enterprise needs separate licensing beyond the Platform Plus entitlement; a community operator wasn't judged necessary) — matches "no current HA needs" and the customer's cost/simplicity priority. |
-| Auth | `bastion/roles/ocp/configure_keycloak` | Red Hat build of Keycloak Operator. Depends on `configure_postgres` for its database backend — the exact generated Service/Secret names it assumes are flagged in the role README as needing live-cluster verification, and nothing yet provisions the `keycloak` database/user on the PostgresCluster itself (gap, not yet solved). |
 
-All four default to LVMS-backed PVCs and single replica (no HA requirement stated by
-the customer).
+Defaults to an LVMS-backed PVC and single replica (no HA requirement stated by the
+customer).
 
 ## 8. Backup, DR & external export
 
@@ -316,20 +331,41 @@ Two independent concerns:
    supports. An external cloud S3 bucket backend was considered early on but
    removed: **this deployment has no internet route at all**, so an external-S3
    backend would just time out. The role also creates a default Velero `Schedule` CR
-   (`oadp_backup_schedule_name`/`oadp_backup_schedule_cron`/`oadp_backup_ttl`/
-   `oadp_backup_excluded_namespaces`) — a once-daily, 30-day-retention full backup as
-   a general-purpose baseline, not a customer-confirmed RPO/RTO; override per
-   environment once real targets are agreed. DR restore rehearsal (actually running
-   `velero restore create` against one of these backups) is not automated — see the
-   role's README.
+   (`oadp_backup_schedule_name`/`oadp_backup_schedule_cron`/`oadp_backup_ttl`) — a
+   once-daily, 30-day-retention backup as a general-purpose baseline, not a
+   customer-confirmed RPO/RTO; override per environment once real targets are
+   agreed. `oadp_backup_scope` (default `stateful`) scopes the backup to just
+   `oadp_backup_stateful_namespaces` (default: `[]` — this repo doesn't deploy
+   RabbitMQ/Postgres/Keycloak itself, so it doesn't know which namespace(s) hold
+   their data; add them per-environment once known) with
+   `includeClusterResources: false` — since this whole cluster is IaC-provisioned,
+   re-creating Operators/Deployments/etc. via restore is redundant; only actual
+   stateful bytes need backing up. **Known gotcha, confirmed live**: Velero treats an
+   empty/unset `includedNamespaces` as "all namespaces," not "none" — until
+   `oadp_backup_stateful_namespaces` is set per-environment, `stateful` scope
+   silently backs up every namespace's resources (still excluding cluster-scoped
+   ones). `oadp_backup_scope:
+   platform` (disabled by default) restores the previous full-cluster behavior
+   (`includedNamespaces: ["*"]`, `oadp_backup_excluded_namespaces`,
+   `includeClusterResources: true`) for a one-off full-state snapshot; it isn't the
+   recommended steady state. The bucket `backup_s3_bucket` writes to is created by
+   this role via an `ObjectBucketClaim` (exact `bucketName`) — Velero's `aws` plugin
+   doesn't create its target bucket itself. `bastion/roles/ocp/trigger_oadp_backup`
+   (`bastion/playbooks/trigger-backup.yaml`) forces an ad-hoc `Backup` immediately,
+   rather than waiting for the daily `Schedule` — useful for testing the export relay
+   below without waiting for 02:00. `bastion/roles/ocp/trigger_oadp_restore`
+   (`bastion/playbooks/trigger-restore.yaml`) restores from a named backup — set
+   `trigger_oadp_restore_namespace_mapping` for a DR rehearsal that restores into a
+   renamed namespace instead of overwriting the still-live original. Neither trigger
+   role verifies application health post-restore, only Velero's own reported phase.
 2. **External export, off the node entirely**: RAID5 protects against a single disk
-   failing; it does nothing for losing the whole chassis. The customer wants
-   application S3 data (and, separately/not yet built, log data) exported
-   somewhere off the node. A genuine internet-reachable external S3 target is the
-   **least likely** of the three export paths to actually exist on a deployment
-   like this — don't assume it by default. The realistic options are manual
-   removable media, or pushing to a backup system the customer already runs on the
-   same disconnected network as the bastion.
+   failing; it does nothing for losing the whole chassis. The customer wants the
+   OADP backup bucket (and any application-created buckets) exported somewhere off
+   the node — see below for scope. A genuine internet-reachable external S3 target
+   is the **least likely** of the three export paths to actually exist on a
+   deployment like this — don't assume it by default. The realistic options are
+   manual removable media, or pushing to a backup system the customer already runs
+   on the same disconnected network as the bastion.
 
 **The cluster has no internet route** (§2), so external export cannot be a
 continuously-running in-cluster CR (an earlier attempt at this — a NooBaa
@@ -346,21 +382,21 @@ initial setup playbooks:
   drive"). Assumes nothing about what the customer's network allows, so it's the
   safe default.
 - **`internal`**: `push_backup_to_internal_target` (runs on the bastion) pushes the
-  staged data straight to an S3-compatible backup system the customer already runs
-  on the *same disconnected network* — no internet route needed. Prefer this over
-  `network` once the customer's on-prem backup target is confirmed; it's the more
-  realistic automated path for this kind of deployment.
+  staged data straight to the customer's on-prem backup system on the *same
+  disconnected network* — no internet route needed. Prefer this over `network` once
+  the customer's on-prem backup target is confirmed; it's the more realistic
+  automated path for this kind of deployment.
 - **`network`** / **`both`**: packages and relays data through the same two sides
-  the inbound mirroring pipeline uses, reversed, all the way to a real
-  internet-reachable external S3 target:
+  the inbound mirroring pipeline uses, reversed, all the way to the real external
+  target:
 
   ```
   NooBaa (SNO node) → export_backup_from_noobaa (bastion, same private network)
                     → package_staging_bundle (bastion, reverse of package_bastion_bundle;
                        physical media by default, rsync opt-in)
-                    → unpack_staging_backup_bundle + push_backup_to_external_s3 (staging,
+                    → unpack_staging_backup_bundle + push_backup_to_external_target (staging,
                        the only side of this split with real internet)
-                    → real external S3 target
+                    → real external target
   ```
 
   Unlikely to apply on a genuinely disconnected production deployment — only use
@@ -368,9 +404,22 @@ initial setup playbooks:
   also leaves the staged bastion copy in place for an additional manual media
   export.
 
-`bastion/roles/ocp/configure_mcg_backup_export` only validates the target vars for whichever
-mode is active (`backup_internal_target_*` for `internal`, `backup_external_s3_*`
-for `network`/`both`) — it applies no CRs.
+Neither target has to be S3-compatible: `backup_internal_target_type`/
+`backup_external_target_type` (default `s3`; also `smb` | `sftp` | `local`) select
+which backend `push_backup_to_internal_target`/`push_backup_to_external_target` push to
+via `rclone` — this hop is this repo's own code, not an OADP/Velero component, which
+is what makes a non-S3 target possible here even though OADP's own
+`BackupStorageLocation` is S3-only. `bastion/roles/ocp/configure_mcg_backup_export`
+only validates the vars required for whichever mode and target type are active — it
+applies no CRs. See `push_backup_to_internal_target`/`push_backup_to_external_target`'s
+READMEs for the full per-type variable list.
+
+**Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
+just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
+writes Velero backups to, including stateful-workload PV data captured via kopia.
+Without this default, OADP's backups would never actually leave the node. Add
+application-created buckets per-environment if those also need
+exporting.
 
 **Log/metrics export is explicitly out of scope / not yet built** — don't assume
 `backup_egress_mode` covers Loki data.
@@ -390,7 +439,7 @@ is provided, e.g. a bare-metal lab run without customer DNS).
 | `api-int.<cluster_name>.<base_domain>` | SNO node IP | internal API access (bootstrap/cluster-internal) |
 | `*.apps.<cluster_name>.<base_domain>` | SNO node IP | application/console ingress (wildcard) |
 | `mirror.<base_domain>` | bastion IP | the install-time mirror registry (`mirror_registry_quay_hostname`) |
-| Application-specific hostnames (Keycloak, RabbitMQ management UI, pgAdmin, etc.) | SNO node IP (via Route) or the MetalLB pool IP for LoadBalancer-exposed services | customer/app-team to finalize the exact list once the application's own Routes/Ingress are defined |
+| Application-specific hostnames | SNO node IP (via Route) or the MetalLB pool IP for LoadBalancer-exposed services | Entirely the application team's own responsibility (RabbitMQ, Postgres, Keycloak, and any other app components are deployed by their own stack, not this repo) — customer/app-team to finalize the exact list once their own Routes/Ingress are defined |
 
 `additionalNTPSources` in `agent-config.yaml` is set from `ntp_server` when defined
 (`bastion/roles/baremetal/baremetal_generate_agent_iso` — not
@@ -440,7 +489,7 @@ to the implementing automation, so gaps are visible rather than assumed covered.
 |---|---|---|
 | S3-compatible storage, RAID5-backed | `configure_lvms` + `configure_mcg` | Built; NooBaa CRD field names flagged for live-cluster verification |
 | 6TB RAID5, no OCP-level replication | MCG standalone (no CephCluster) | Built |
-| External backup, no data loss tolerance for app data | OADP + `export-backup.yaml` relay | Built; log/metrics export not yet built |
+| External backup, no data loss tolerance for stateful app data | OADP (stateful-only scope by default) + `export-backup.yaml` relay, non-S3 targets supported | Built; log/metrics export not yet built |
 | Loki + Grafana, 7-day/30-day retention | `configure_lokistack` + `configure_grafana` | Built; retention approximated via per-stream override, see §6 |
 | OpenTelemetry application tracing | `configure_opentelemetry` | Built; operator package names flagged for verification |
 | Email alerting | `configure_alerting` | Built; assumes direct SMTP reachability |
@@ -448,9 +497,9 @@ to the implementing automation, so gaps are visible rather than assumed covered.
 | Dell R7725, iDRAC10, agent-based install | `baremetal_boot_node_via_bmc`, `baremetal_generate_agent_iso` | Built; unverified against real hardware |
 | Single/dual switch topology, opt-in NIC bonding on the SNO node | `sno_network_topology` in `baremetal_generate_agent_iso` | Built; unverified against real dual-NIC hardware |
 | Customer DNS/NTP | `dns_server`/`ntp_server` inventory vars | Built; DNS record list documented in §9, not automated against the customer's Windows DNS |
-| KeyCloak auth | `configure_keycloak` | Built; Postgres service/secret name assumptions flagged |
 | MetalLB VIP range | `configure_metallb` | Built; for non-HTTP TCP middleware only, not app ingress — confirm this matches customer intent for the range they provided |
-| RabbitMQ, Postgres/pgAdmin, Redis | `configure_rabbitmq`/`configure_postgres`/`configure_redis` | Built; catalog source and image-mirroring gaps flagged, see §7 |
+| Redis | `configure_redis` | Built |
+| RabbitMQ, Postgres, Keycloak | — | Out of scope for this repo — deployed and managed by the application team's own stack, see §7 |
 | Single node, single bastion, single switch | Two-host disconnected topology, §2 | Already-existing design |
 
 ## 13. Open items before first production run
@@ -459,15 +508,12 @@ Consolidated from the "verify against a live cluster" notes scattered across
 individual role READMEs — resolve these on the first real run against mirrored
 content / the actual hardware, don't assume they're already correct:
 
-- ~~Operator catalog channel/package names: Loki, Grafana, RabbitMQ Cluster
-  Operator, Crunchy PGO~~ — confirmed against the redhat/certified/community
-  operator indexes for `openshift_version: 4.22` via `oc-mirror list operators`:
-  `loki-operator` is `stable-6.7` (redhat-operators); `grafana-operator` is `v5`
-  (**community-operators**, not redhat-operators); `rabbitmq-cluster-operator` is
-  `stable` (**community-operators**); `crunchy-postgres-operator` is `v5`
-  (**certified-operators**). `oc_mirror_operator_packages` supports a per-package
-  `catalog:` key so `stage_mirror_content` mirrors each from the right index — see
-  `staging/roles/common/stage_mirror_content/defaults/main.yaml`.
+- ~~Operator catalog channel/package names: Loki, Grafana~~ — confirmed against the
+  redhat/community operator indexes for `openshift_version: 4.22` via `oc-mirror list
+  operators`: `loki-operator` is `stable-6.7` (redhat-operators); `grafana-operator`
+  is `v5` (**community-operators**, not redhat-operators). `operator_catalog`
+  (`staging/inventory/inventory.yaml`) supports a per-entry `catalog:` key so
+  `stage_mirror_content` mirrors each from the right index.
 
   **These channel strings move, confirmed live, not just hypothetically**:
   `loki-operator`'s channel was `stable-6.6` when first confirmed here, then
@@ -477,31 +523,28 @@ content / the actual hardware, don't assume they're already correct:
   "Fail if the oc-mirror run itself failed" task). Re-verify with
   `oc-mirror list operators` **periodically, not just on an `openshift_version`
   bump** — a catalog refresh can drop an older channel on its own. Each pinned
-  channel exists in **two** places that must change together: the mirror-side pin
-  here, and the matching role's own `*_channel` default (what its `Subscription`
-  actually requests at install time) — see `stage_mirror_content`'s README
-  ("Updating a mirrored operator's channel") for the full procedure. The same pass
-  also found `quay-operator` (`configure_onprem_quay`) missing from
+  channel now lives in exactly **one** place — `operator_catalog` in
+  `staging/inventory/inventory.yaml`, consumed by both `stage_mirror_content`'s
+  mirror-side pin and the matching role's own `*_channel` default (what its
+  `Subscription` actually requests at install time) — collapsing what used to be a
+  two-file edit (see `stage_mirror_content`'s README) into one. The same pass also
+  found `quay-operator` (`configure_onprem_quay`) missing from
   `oc_mirror_operator_packages` entirely — its `Subscription` requested a channel
-  nothing had ever mirrored; added as `{ name: quay-operator, channel: stable-3.13 }`.
-- OpenTelemetry/Tempo, Keycloak (`rhbk-operator` vs `keycloak-operator`)
-  channel/package names — not yet independently confirmed
+  nothing had ever mirrored; added as `quay: { channel: stable-3.13 }`.
+- OpenTelemetry/Tempo channel/package names — not yet independently confirmed
   (no error surfaced against these in the first real mirroring run, but that only
   confirms the package/channel *exist*, not that they're the intended ones).
 - CRD field names: NooBaa standalone backing-store fields, LokiStack/TempoStack
   storage-secret and retention field paths.
 - Generated Service name assumptions used for cross-role wiring (LokiStack
-  query-frontend, Tempo distributor, Keycloak's Postgres service).
-- pgAdmin's plain container image needs a separate mirroring mechanism (not covered
-  by `oc_mirror_operator_packages`).
-- Keycloak's database/user isn't yet provisioned on the PostgresCluster.
+  query-frontend, Tempo distributor).
 - `bastion/roles/baremetal/baremetal_boot_node_via_bmc` unverified against real iDRAC
   hardware.
 - `sno_network_topology: dual_switch` (`bastion/roles/baremetal/baremetal_generate_agent_iso`)
   unverified against real dual-NIC hardware — the bonded nmstate syntax hasn't been
   tested against a live Agent-Based install yet.
-- `mirror_registry_version` (`staging/roles/common/stage_mirror_content/defaults/main.yaml`,
-  currently `2.0.12`) is a pinned point-in-time version, not a "latest" alias — Red
+- `mirror_registry_version` (`staging/inventory/inventory.yaml`, currently `2.0.12`)
+  is a pinned point-in-time version, not a "latest" alias — Red
   Hat's own `latest/` path requires a cookie-based redirect a plain `get_url` can't
   follow. Re-verify against
   https://mirror.openshift.com/pub/cgw/mirror-registry/ before a production run if

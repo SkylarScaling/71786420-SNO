@@ -1,0 +1,20 @@
+---
+# Which Backup to restore from — no sensible default, must be passed via -e or set
+# per-invocation. List available backups with:
+#   oc get backups -n openshift-adp --kubeconfig <path>
+trigger_oadp_restore_backup_name: ""
+
+trigger_oadp_restore_name: "restore-{{ trigger_oadp_restore_backup_name }}-{{ ansible_date_time.iso8601_basic_short }}"
+
+# Restore PV data (kopia-uploaded snapshots), not just Kubernetes object metadata.
+trigger_oadp_restore_restore_pvs: true
+
+# Optional: {source_namespace: dest_namespace, ...} — restore into renamed
+# namespace(s) instead of the originals. Use this for a DR rehearsal so the restore
+# doesn't collide with (or overwrite) the still-live namespace it was backed up from.
+# Empty by default: restores into the original namespace(s) the backup was taken from.
+trigger_oadp_restore_namespace_mapping: {}
+
+# How long to wait for the triggered restore to finish before giving up.
+trigger_oadp_restore_wait_retries: 60
+trigger_oadp_restore_wait_delay: 10
