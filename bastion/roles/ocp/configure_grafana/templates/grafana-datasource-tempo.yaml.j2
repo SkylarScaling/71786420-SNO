@@ -13,8 +13,8 @@ spec:
     access: proxy
     # Standard TempoStack-generated query-frontend Service, created by
     # configure_opentelemetry. VERIFY the exact Service name/port against a live
-    # cluster (`oc get svc -n <tempo namespace>`) once the Tempo Operator CRD is
+    # cluster (`oc get svc -n {{ tempo_namespace }}`) once the Tempo Operator CRD is
     # installed — TempoStack Service naming has shifted across operator releases.
-    url: "http://{{ tempo_query_service }}.{{ grafana_namespace }}.svc.cluster.local:{{ tempo_query_port }}"
+    url: "http://{{ tempo_query_service }}.{{ tempo_namespace }}.svc.cluster.local:{{ tempo_query_port }}"
     isDefault: false
     editable: false

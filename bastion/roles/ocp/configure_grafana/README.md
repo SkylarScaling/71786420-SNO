@@ -8,14 +8,17 @@ metrics, and traces on this SNO test harness.
 
 ### To use this correctly:
 
-- **Hard dependency on `roles/ocp/configure_lokistack`**: the Loki datasource assumes
-  that role's LokiStack CR (`loki_lokistack_name`, default `{{ cluster_name }}-loki`)
-  already exists, and targets its generated query-frontend Service directly.
+- **Hard dependency on `roles/ocp/configure_lokistack`**: the Loki datasources
+  authenticate through that role's LokiStack gateway, tenant by tenant — see "Loki
+  datasource" below.
 - **Soft dependency on `roles/ocp/configure_opentelemetry`**: the Tempo datasource is
   only created when `opentelemetry_tempo_enabled` is true (default), so this role
   doesn't hard-fail when a given environment runs logging without tracing.
 - `roles/ocp/configure_storage_dashboard` depends on this role's Prometheus
   datasource (by its CR name, `Prometheus`) already existing — run this role first.
+- Grafana now runs in its own `grafana_namespace` (default `grafana`), not
+  `configure_lokistack`'s — don't move it back into `openshift-logging`, see "Why
+  Grafana has its own namespace" below.
 
 ## Full Details:
 
@@ -34,31 +37,56 @@ Service, not the external Route — Grafana already runs in-cluster) with
 — not a production hardening recommendation; a real deployment should trust the
 service-ca bundle instead of skipping verification.
 
+## Why Grafana has its own namespace
+
+Confirmed live: `openshift-logging` already holds `configure_log_forwarding`'s
+Cluster Logging OperatorGroup, and OLM allows only one OperatorGroup per namespace —
+installing the Grafana Operator there too fails with `TooManyOperatorGroups`, the
+same conflict class `configure_lokistack`/`configure_mcg` avoid for their own
+operators. `grafana_namespace` (default `grafana`) is now independent of
+`loki_namespace`/`tempo_namespace`, both of which this role references directly when
+building datasource URLs.
+
+## Loki datasource: gateway, not query-frontend
+
+Confirmed live: going directly to the query-frontend Service wasn't
+reachable/authorized under `configure_lokistack`'s `spec.tenants.mode:
+openshift-logging`. This role now creates one `GrafanaDatasource` per entry in
+`loki_datasource_tenants` (default `application`/`infrastructure`/`audit`), each
+pointed at the LokiStack gateway (`loki_gateway_service`) with the tenant name in the
+URL path, authenticating with a bearer token from a dedicated ServiceAccount
+(`grafana_loki_sa_name`) bound to two ClusterRoles created by
+`grafana-loki-rbac.yaml.j2`: `grafana-loki-logs-reader` (the
+`loki.grafana.com`/`logs` permission the gateway itself checks) and
+`grafana-loki-namespace-reader` (namespace/project list, needed for Explore's
+namespace picker). `loki_default_tenant` picks which one is `isDefault`.
+
 ## Variables
 
 | Variable | Default | Notes |
 |---|---|---|
 | `grafana_channel` | `"{{ operator_catalog.grafana.channel }}"` | Single source is `operator_catalog.grafana` in `staging/inventory/inventory.yaml`, shared with `stage_mirror_content`'s mirrored pin. |
-| `grafana_namespace` | `openshift-logging` | Reuses `configure_lokistack`'s namespace — simplest layout for a single small cluster. |
+| `grafana_namespace` | `grafana` | Own namespace — see "Why Grafana has its own namespace". |
+| `grafana_storage_size` / `grafana_storage_class` | `5Gi` / `vg1` | Grafana's own PVC for dashboard/config persistence across restarts. |
+| `grafana_memory_request` / `grafana_memory_limit` | `512Mi` / `2Gi` | Container resources on the `Grafana` CR's `deployment.spec.template`. |
 | `grafana_instance_name` | `{{ cluster_name }}-grafana` | Name of the `Grafana` CR and the label selector used by its `GrafanaDatasource`s. |
-| `loki_lokistack_name` | `{{ cluster_name }}-loki` | **Must match** `configure_lokistack`'s value of the same name. |
-| `loki_query_service` / `loki_query_port` | `{{ loki_lokistack_name }}-query-frontend-http` / `3100` | Derived LokiStack Service name/port — see caveat below. |
-| `tempo_stack_name` | `{{ cluster_name }}-tempo` | **Must match** `configure_opentelemetry`'s TempoStack name. |
-| `tempo_query_service` / `tempo_query_port` | `{{ tempo_stack_name }}-query-frontend` / `3200` | Derived TempoStack Service name/port — verify against a live cluster. |
+| `grafana_loki_sa_name` / `grafana_loki_token_secret` | `grafana-loki-reader` / `grafana-loki-reader-token` | ServiceAccount/token Secret Grafana uses to authenticate to the Loki gateway. |
+| `loki_lokistack_name` / `loki_namespace` | `{{ cluster_name }}-loki` / `openshift-logging` | **Must match** `configure_lokistack`'s values of the same name. |
+| `loki_gateway_service` / `loki_gateway_port` | `{{ loki_lokistack_name }}-gateway-http` / `8080` | LokiStack-generated gateway Service — see "Loki datasource" above. |
+| `loki_datasource_tenants` / `loki_default_tenant` | `[application, infrastructure, audit]` / `application` | One `GrafanaDatasource` per tenant — see "Loki datasource" above. |
+| `tempo_stack_name` / `tempo_namespace` | `{{ cluster_name }}-tempo` / `openshift-opentelemetry` | **Must match** `configure_opentelemetry`'s values of the same name. |
+| `tempo_query_service` / `tempo_query_port` | `{{ tempo_stack_name }}-query-frontend` / `3200` | Derived TempoStack Service name/port — verify against a live cluster. Still query-frontend direct, not gateway — `configure_opentelemetry` doesn't have a tenant gateway yet (tracked against `configure_lokistack`'s equivalent gap). |
 | `opentelemetry_tempo_enabled` | `true` | Gates the Tempo datasource creation. |
 
 ## Known gaps / needs live-cluster verification
 
-- The Loki datasource points at the LokiStack's query-frontend Service directly,
-  bypassing the tenant gateway that `configure_lokistack`'s
-  `spec.tenants.mode: openshift-logging` sets up. This is simplest for a one-off test
-  cluster but may not actually be reachable/authorized — see
-  `configure_lokistack`'s README for the same caveat. If it isn't, switch this
-  datasource to the gateway Service with a bearer-token auth block instead.
-- `loki_query_service`/`tempo_query_service` Service-name conventions
-  (`<name>-query-frontend-http` / `<name>-query-frontend`) are the documented
-  LokiStack/TempoStack naming patterns but haven't been confirmed against a live
-  cluster for the exact operator versions in use — verify with
-  `oc get svc -n {{ grafana_namespace }}` after those CRs reconcile.
+- The Tempo datasource still points at the TempoStack's query-frontend Service
+  directly — unlike Loki, `configure_opentelemetry` doesn't yet configure a tenant
+  gateway, so there's nothing to switch to. Revisit together if/when that role gains
+  one.
+- `tempo_query_service` Service-name convention (`<name>-query-frontend`) is the
+  documented TempoStack naming pattern but hasn't been confirmed against a live
+  cluster for the exact operator version in use — verify with
+  `oc get svc -n {{ tempo_namespace }}` after the CR reconciles.
 - No readiness wait on the `Grafana` CR's own Deployment or on the `GrafanaDatasource`
   reconcile status — only the operator Deployment is polled.

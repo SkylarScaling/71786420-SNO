@@ -13,3 +13,27 @@ spec:
       disable_login_form: "false"
   route:
     enabled: true
+  persistentVolumeClaim:
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: {{ grafana_storage_size }}
+      storageClassName: {{ grafana_storage_class }}
+  deployment:
+    spec:
+      template:
+        spec:
+          volumes:
+            - name: grafana-data
+              persistentVolumeClaim:
+                claimName: {{ grafana_instance_name }}-pvc
+          containers:
+            - name: grafana
+              resources:
+                requests:
+                  cpu: 200m
+                  memory: {{ grafana_memory_request }}
+                limits:
+                  cpu: 1000m
+                  memory: {{ grafana_memory_limit }}

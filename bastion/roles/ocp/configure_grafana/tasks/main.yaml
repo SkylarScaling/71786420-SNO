@@ -11,7 +11,7 @@
     api_version: apps/v1
     kind: Deployment
     namespace: "{{ grafana_namespace }}"
-    name: grafana-operator-controller-manager
+    name: grafana-operator-controller-manager-v5
   register: grafana_operator_deploy
   until: >
     grafana_operator_deploy.resources | length > 0
@@ -24,6 +24,26 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     state: present
     template: grafana-instance.yaml.j2
+
+- name: Create Grafana's Loki reader ServiceAccount, token Secret and RBAC
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: grafana-loki-rbac.yaml.j2
+
+- name: Wait for the Loki reader token to populate
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    namespace: "{{ grafana_namespace }}"
+    name: "{{ grafana_loki_token_secret }}"
+  register: _grafana_loki_reader_token_secret
+  until: >
+    _grafana_loki_reader_token_secret.resources | length > 0
+    and (_grafana_loki_reader_token_secret.resources[0].data.token | default('')) | length > 0
+  retries: 30
+  delay: 10
 
 - name: Create Loki datasource
   kubernetes.core.k8s:
