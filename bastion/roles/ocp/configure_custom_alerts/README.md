@@ -59,19 +59,35 @@ applies the rest as `PrometheusRule` CRs (`templates/prometheusrule.yaml.j2`) na
 
 ## Known gaps / verify against a live cluster
 
-- **`storage-lvms`** (ships `enabled: false`): `LVMVolumeGroupSpaceLow`/
-  `...Critical` assume LVMS (built on TopoLVM) exposes `topolvm_volumegroup_available_bytes`/
-  `topolvm_volumegroup_size_bytes` per volume group/device class, scraped by a
+**`storage-lvms`/`storage-noobaa`** (both ship `enabled: false`) are two-tier
+(warning/critical) recommended defaults, matching the `storage` group's
+single-node-appropriate philosophy — but every metric name and threshold they use is
+a placeholder var, not yet confirmed against a live cluster or this customer's real
+capacity/growth numbers. Enabling either with a wrong metric name doesn't error at
+apply time — Prometheus just never fires it, which is worse than an error (false
+confidence that "no alerts" means "storage is fine"). **Don't enable either group
+until all of the following are confirmed:**
+
+- `storage_lvms_available_metric` / `storage_lvms_capacity_metric` (default
+  `topolvm_volumegroup_available_bytes` / `topolvm_volumegroup_size_bytes`): assumes
+  LVMS (built on TopoLVM) exposes these per volume group/device class, scraped by a
   `ServiceMonitor` the LVMS operator sets up itself. Neither the metric names nor
-  whether a `ServiceMonitor` exists out of the box have been confirmed against a live
-  cluster. Before enabling: `oc exec` into a Prometheus pod (or use the OCP console's
-  Observe > Metrics page) and confirm the metric exists and matches `vg1` (this
-  repo's default volume group, `lvms_vg_name`); adjust `expr:`'s label matchers if the
-  real metric/label names differ, then flip `enabled: true`.
-- **`storage-noobaa`** (ships `enabled: false`): `NooBaaBackingStoreSpaceLow`'s
-  `expr:` (`NooBaa_system_health < 1`) is a placeholder — NooBaa's real
-  capacity/health metric names (and whether they're scraped by default without extra
-  `ServiceMonitor` wiring) haven't been confirmed against a live cluster. Confirm via
-  the same metrics-browser approach as above before enabling; the real alert should
-  probably key off a NooBaa capacity-percentage metric once one is confirmed, not
-  just an overall health gauge.
+  whether that `ServiceMonitor` exists out of the box have been confirmed. Check via
+  `oc exec` into a Prometheus pod or the OCP console's Observe > Metrics page, and
+  confirm the result matches `vg1` (this repo's default volume group,
+  `lvms_vg_name`).
+- `storage_noobaa_available_metric` / `storage_noobaa_capacity_metric` (default
+  `NooBaa_free_capacity_bytes` / `NooBaa_total_capacity_bytes`): same situation,
+  guessed from NooBaa's general metric-naming convention, not confirmed against a
+  live cluster at all.
+- `storage_lvms_warning_threshold_pct` / `_critical_threshold_pct` and
+  `storage_noobaa_warning_threshold_pct` / `_critical_threshold_pct` (all default
+  `20`/`10`, mirroring the `storage` group's own warning/critical split): these are
+  generic placeholders, not sized against this customer's actual RAID5/`vg1`
+  capacity or real growth rate (LokiStack retention + OADP's backup cadence are the
+  two biggest NooBaa consumers — see `configure_lokistack`/`configure_oadp_backup`).
+  A percentage threshold means something very different at 50GB free vs. 5GB free.
+
+All six vars are overridable from `staging/inventory/inventory.yaml` without
+touching this role's templates — once confirmed, update the vars there and flip both
+groups' `enabled: true`.

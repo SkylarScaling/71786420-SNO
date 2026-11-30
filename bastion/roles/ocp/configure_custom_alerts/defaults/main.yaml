@@ -5,6 +5,22 @@
 # staging/inventory/inventory.yaml), not by writing a new role. Entries with
 # enabled: false are skipped entirely — used below for rules whose metric names
 # can't be confirmed without a live cluster. See README before enabling one.
+# Metric names and thresholds for the storage-lvms/storage-noobaa groups below —
+# pulled out as vars (rather than inlined in expr:) so confirming the real values
+# against a live cluster is a one-line override here or in
+# staging/inventory/inventory.yaml, not a template edit. All six are placeholders
+# needing customer/live-cluster confirmation before storage-lvms/storage-noobaa can
+# be enabled — see README "Known gaps".
+storage_lvms_available_metric: topolvm_volumegroup_available_bytes   # TODO: confirm against live cluster
+storage_lvms_capacity_metric: topolvm_volumegroup_size_bytes         # TODO: confirm against live cluster
+storage_lvms_warning_threshold_pct: 20    # TODO: confirm against real capacity/growth rate
+storage_lvms_critical_threshold_pct: 10   # TODO: confirm against real capacity/growth rate
+
+storage_noobaa_available_metric: NooBaa_free_capacity_bytes   # TODO: confirm against live cluster
+storage_noobaa_capacity_metric: NooBaa_total_capacity_bytes   # TODO: confirm against live cluster
+storage_noobaa_warning_threshold_pct: 20    # TODO: confirm against real capacity/growth rate
+storage_noobaa_critical_threshold_pct: 10   # TODO: confirm against real capacity/growth rate
+
 custom_alert_rule_groups:
   - name: storage
     enabled: true
@@ -26,42 +42,55 @@ custom_alert_rule_groups:
             cluster with no failover — act before the volume fills.
 
   - name: storage-lvms
-    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    enabled: false   # unconfirmed metric names/thresholds — see README "Known gaps" before enabling
     rules:
       - alert: LVMVolumeGroupSpaceLow
         expr: >-
-          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.20
+          ({{ storage_lvms_available_metric }} / {{ storage_lvms_capacity_metric }}) < {{ storage_lvms_warning_threshold_pct / 100 }}
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is running low on free space"
           description: >-
-            Less than 20% free space remains in the volume group backing LVMS-provisioned
-            PVCs (vg1 by default). New PVC/PV-pool growth will start failing soon.
+            Less than {{ storage_lvms_warning_threshold_pct }}% free space remains in the
+            volume group backing LVMS-provisioned PVCs (vg1 by default). New PVC/PV-pool
+            growth will start failing soon.
       - alert: LVMVolumeGroupSpaceCritical
         expr: >-
-          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.10
+          ({{ storage_lvms_available_metric }} / {{ storage_lvms_capacity_metric }}) < {{ storage_lvms_critical_threshold_pct / 100 }}
         for: 10m
         labels:
           severity: critical
         annotations:
           summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is critically low on free space"
           description: >-
-            Less than 10% free space remains in the volume group backing LVMS-provisioned
-            PVCs (vg1 by default).
+            Less than {{ storage_lvms_critical_threshold_pct }}% free space remains in the
+            volume group backing LVMS-provisioned PVCs (vg1 by default).
 
   - name: storage-noobaa
-    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    enabled: false   # unconfirmed metric names/thresholds — see README "Known gaps" before enabling
     rules:
       - alert: NooBaaBackingStoreSpaceLow
         expr: >-
-          NooBaa_system_health < 1
+          ({{ storage_noobaa_available_metric }} / {{ storage_noobaa_capacity_metric }}) < {{ storage_noobaa_warning_threshold_pct / 100 }}
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "NooBaa (MCG) is reporting degraded health"
+          summary: "NooBaa (MCG) backing store is running low on free capacity"
           description: >-
-            Placeholder expression — NooBaa's real capacity/health metric names
-            haven't been confirmed against a live cluster. See README before enabling.
+            Less than {{ storage_noobaa_warning_threshold_pct }}% free capacity remains in
+            NooBaa's default backing store. New bucket growth (LokiStack, Tempo, Quay,
+            OADP backups) will start failing soon.
+      - alert: NooBaaBackingStoreSpaceCritical
+        expr: >-
+          ({{ storage_noobaa_available_metric }} / {{ storage_noobaa_capacity_metric }}) < {{ storage_noobaa_critical_threshold_pct / 100 }}
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NooBaa (MCG) backing store is critically low on free capacity"
+          description: >-
+            Less than {{ storage_noobaa_critical_threshold_pct }}% free capacity remains in
+            NooBaa's default backing store.
