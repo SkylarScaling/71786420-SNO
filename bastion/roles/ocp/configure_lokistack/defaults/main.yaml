@@ -1,55 +1,32 @@
 ---
-# Single source is staging/inventory/inventory.yaml's operator_catalog.loki.channel
-# (shared with stage_mirror_content's mirrored pin) — re-verify periodically even
-# without an openshift_version bump, this channel has drifted between catalog
-# refreshes before. See this role's README.
+# Shared with stage_mirror_content's mirrored pin — see README.
 loki_channel: "{{ operator_catalog.loki.channel }}"
 
-# Smallest documented LokiStack size tier, intended for demo/single-small-node use —
-# NOT for production log volumes. `1x.demo` trades HA/replica count for the smallest
-# possible resource footprint (single replica per component) and is the closest fit
-# for a true SNO node with limited spare capacity. Bump to `1x.extra-small` or larger
-# per-environment once real log volume is known.
+# Smallest documented LokiStack size tier — demo/single-node use, not production volumes.
 lokistack_size: 1x.demo
 
-# LokiStack CRD field path for retention is spec.limits.global.retention.days (plain
-# integer, no unit suffix) — VERIFY against `oc explain lokistack.spec.limits` on a
-# live cluster, field names/paths have shifted across loki-operator releases.
+# spec.limits.global.retention.days — verify field path against a live CRD. See README.
 loki_retention_days: 30
 
-# See README: LokiStack's retention model is a single global day-count plus optional
-# per-stream overrides (spec.limits.global.retention.streams[]) — there is no native
-# "hot tier vs total retention" concept. This value is used as a per-stream override
-# selector approximation of a "hot" window, not a second storage tier.
+# Per-stream retention override approximating a "hot" window — see README "Retention model".
 loki_hot_retention_days: 7
 
 loki_bucket_name: "{{ cluster_name }}-loki"
 
-# Namespace shared with configure_log_forwarding's Cluster Logging operator — kept
-# identical so the gateway/query-frontend Services configure_grafana and
-# configure_log_forwarding both reference live in a single namespace on this
-# single-node cluster. This is where the LokiStack CR/secret/OBC live, NOT where the
-# Loki operator itself installs — see loki_operator_namespace.
+# Where the LokiStack CR/secret/OBC live — shared with configure_log_forwarding. See README.
 loki_namespace: openshift-logging
 
-# Red Hat's documented namespace for the Loki Operator itself (distinct from
-# loki_namespace, where the LokiStack CR it manages actually lives). Two reasons this
-# can't just be loki_namespace: (1) the Loki Operator's CSV only supports the
-# AllNamespaces InstallMode, which needs its own OperatorGroup with no
-# targetNamespaces; (2) configure_log_forwarding's cluster-logging-operator already
-# owns the one OperatorGroup allowed in openshift-logging (OwnNamespace-scoped) — a
-# second OperatorGroup there fails with TooManyOperatorGroups, the same conflict
-# configure_mcg avoids in openshift-storage by reusing configure_lvms's group instead
-# of creating its own.
+# Where the Loki Operator itself installs (distinct from loki_namespace) — see README.
 loki_operator_namespace: openshift-operators-redhat
 
-# Block storage class backing LokiStack's own WAL/index PVCs (distinct from the
-# object storage bucket below, which NooBaa provides). Falls back to configure_lvms's
-# default VG name, same pattern as configure_onprem_quay's quay_storage_class.
+# Block storage for LokiStack's own WAL/index PVCs.
 loki_storage_class: "{{ lvms_vg_name | default('vg1') }}"
 
-# Standard LokiStack-generated Service name convention: `<LokiStack name>-<component>-http`.
-# This role, configure_grafana's Loki datasource, and configure_log_forwarding's
-# lokiStack output must all agree on this LokiStack CR name — don't rename without
-# updating the other two roles.
+# Must stay in sync with configure_grafana and configure_log_forwarding — see README.
 loki_lokistack_name: "{{ cluster_name }}-loki"
+
+# Ingestion limits — raised from 1x.demo's defaults, see README "Confirmed-live fixes".
+loki_ingestion_rate_mb: 8
+loki_ingestion_burst_mb: 16
+loki_per_stream_rate_mb: 5
+loki_per_stream_burst_mb: 15

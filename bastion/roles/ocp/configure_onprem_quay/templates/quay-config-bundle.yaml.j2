@@ -12,8 +12,7 @@ stringData:
         - access_key: "{{ obc_secret.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}"
           secret_key: "{{ obc_secret.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}"
           bucket_name: "{{ obc_configmap.resources[0].data.BUCKET_NAME }}"
-          # NGINX's storage proxy resolver does not expand pod DNS search domains, so
-          # a bare *.svc hostname fails to resolve — confirmed live.
+          # Expand to FQDN — storage proxy can't resolve a bare *.svc. See README.
           hostname: "{{ obc_configmap.resources[0].data.BUCKET_HOST | regex_replace('[.]svc$', '.svc.cluster.local') }}"
           port: "{{ obc_configmap.resources[0].data.BUCKET_PORT }}"
           is_secure: true
