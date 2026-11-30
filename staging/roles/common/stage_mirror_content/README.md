@@ -233,6 +233,14 @@ into `imageset-config.yaml`'s `additionalImages` list verbatim. Use this for ima
 feature role pulls directly (not via an operator Subscription/bundle) that
 `oc-mirror`'s operator-catalog mirroring wouldn't otherwise catch.
 
+`oc_mirror_operator_packages` also carries a final block of 6 operators
+(`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
+`kubernetes-nmstate-operator`, `cincinnati-operator`, `local-storage-operator`,
+`nginx-gateway-fabric`) mirrored purely for the application teams' own OLM use — none
+of this repo's `roles/ocp/configure_*` roles install or consume them, so they have no
+matching `operator_catalog` entry. `nginx-gateway-fabric` pins `catalog: certified`
+since it isn't in `redhat-operators`; the rest use their catalog's default channel.
+
 ### Updating a mirrored operator's channel
 
 A pinned channel in `operator_catalog` is read by two different tools at two

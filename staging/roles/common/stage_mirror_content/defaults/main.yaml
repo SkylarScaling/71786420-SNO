@@ -105,6 +105,19 @@ oc_mirror_operator_packages: >-
       { 'name': 'metallb-operator', 'channel': operator_catalog.metallb.channel },
       { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
     ]
+    +
+    # Mirrored for the application teams' own use via OLM — none of this repo's own
+    # roles install or manage these operators, so there's no corresponding
+    # roles/ocp/configure_* consuming them. Default (catalog-default) channel for
+    # all but nginx-gateway-fabric, which isn't in redhat-operators.
+    [
+      { 'name': 'cluster-observability-operator' },
+      { 'name': 'openshift-custom-metrics-autoscaler-operator' },
+      { 'name': 'kubernetes-nmstate-operator' },
+      { 'name': 'cincinnati-operator' },
+      { 'name': 'local-storage-operator' },
+      { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
+    ]
   }}
 
 # Plain (non-operator) images mirrored alongside the operator catalogs above —
