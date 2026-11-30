@@ -1,0 +1,12 @@
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: {{ backup_s3_bucket }}
+  namespace: openshift-adp
+spec:
+  # Exact bucketName, not generateBucketName (unlike this repo's other NooBaa OBCs) —
+  # backup_s3_bucket is referenced by literal value elsewhere (the DataProtectionApplication
+  # below, export_backup_from_noobaa, configure_mcg_backup_export), so there's no
+  # generated-name-read-back step to plumb through those.
+  bucketName: {{ backup_s3_bucket }}
+  storageClassName: openshift-storage.noobaa.io

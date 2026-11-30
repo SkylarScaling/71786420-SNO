@@ -8,8 +8,10 @@ default (see "Backup scope" below).
 
 ### To use this correctly:
 
-- Requires `roles/ocp/configure_mcg` to already be installed, and a NooBaa bucket
-  named `backup_s3_bucket` to exist (bucket creation isn't handled by this role).
+- Requires `roles/ocp/configure_mcg` to already be installed. This role creates the
+  `backup_s3_bucket` NooBaa bucket itself (via an `ObjectBucketClaim`, exact
+  `bucketName` not `generateBucketName` — see "Backend: in-cluster NooBaa" below) —
+  don't pre-create it separately.
 - Default scope is `oadp_backup_scope: stateful` — only `oadp_backup_stateful_namespaces`
   (default `postgres`) get backed up. Full-platform backup
   (`oadp_backup_scope: platform`) is available but opt-in, not the recommended
@@ -31,9 +33,18 @@ Targets the in-cluster NooBaa S3 endpoint provided by `roles/ocp/configure_mcg` 
 external S3 account, credentials, or network route needed, which also means it works
 unmodified on bare metal's fully disconnected network.
 Credentials are read directly from the `noobaa-admin` Secret; nothing to supply
-locally. Requires `roles/ocp/configure_mcg` to already be installed, and a NooBaa
-bucket named `backup_s3_bucket` to exist (bucket creation isn't handled by this
-role).
+locally. Requires `roles/ocp/configure_mcg` to already be installed.
+
+The `backup_s3_bucket` bucket itself is created by this role via an
+`ObjectBucketClaim` in `openshift-adp` using an exact `bucketName` (unlike
+`configure_lokistack`/`configure_onprem_quay`/`configure_opentelemetry`'s
+`generateBucketName` OBCs, which then read back the generated name) — since
+`backup_s3_bucket`'s literal value is also referenced directly by
+`roles/common/export_backup_from_noobaa` and `roles/ocp/configure_mcg_backup_export`,
+an exact name avoids plumbing a generated name through those too. **Confirmed live**:
+Velero's `aws` plugin does not create the target bucket itself — without this OBC,
+the very first export (`rclone`/Velero both) failed with "directory not found"
+against a bucket that was never provisioned.
 
 An external AWS S3 bucket was considered as an alternative backend early on, but
 dropped: once `configure_mcg` was adopted on both providers (not just bare metal),

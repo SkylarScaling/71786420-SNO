@@ -45,6 +45,26 @@
           aws_access_key_id={{ noobaa_admin_secret.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}
           aws_secret_access_key={{ noobaa_admin_secret.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}
 
+- name: Create an ObjectBucketClaim backed by NooBaa for the OADP backup bucket
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: oadp-backup-obc.yaml.j2
+
+- name: Wait for the OADP backup bucket's ObjectBucketClaim to be bound
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucketClaim
+    namespace: openshift-adp
+    name: "{{ backup_s3_bucket }}"
+  register: oadp_backup_obc_status
+  until: >
+    oadp_backup_obc_status.resources | length > 0
+    and oadp_backup_obc_status.resources[0].status.phase | default('') == 'Bound'
+  retries: 30
+  delay: 15
+
 - name: Create DataProtectionApplication
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
