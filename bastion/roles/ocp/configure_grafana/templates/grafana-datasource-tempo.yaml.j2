@@ -11,10 +11,19 @@ spec:
     name: Tempo
     type: tempo
     access: proxy
-    # Standard TempoStack-generated query-frontend Service, created by
-    # configure_opentelemetry. VERIFY the exact Service name/port against a live
-    # cluster (`oc get svc -n {{ tempo_namespace }}`) once the Tempo Operator CRD is
-    # installed — TempoStack Service naming has shifted across operator releases.
-    url: "http://{{ tempo_query_service }}.{{ tempo_namespace }}.svc.cluster.local:{{ tempo_query_port }}"
+    # Through the TempoStack gateway, tenant-scoped — see configure_opentelemetry's
+    # README "Tempo gateway and RBAC".
+    url: "https://tempo-{{ tempo_stack_name }}-gateway.{{ tempo_namespace }}.svc.cluster.local:8080/api/traces/v1/{{ tempo_tenant_name }}/tempo"
     isDefault: false
     editable: false
+    jsonData:
+      tlsSkipVerify: true
+      httpHeaderName1: Authorization
+    secureJsonData:
+      httpHeaderValue1: "Bearer ${token}"
+  valuesFrom:
+    - targetPath: "secureJsonData.httpHeaderValue1"
+      valueFrom:
+        secretKeyRef:
+          name: {{ grafana_loki_token_secret }}
+          key: token

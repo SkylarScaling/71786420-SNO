@@ -33,11 +33,10 @@ loki_gateway_port: 8080
 loki_datasource_tenants: [application, infrastructure, audit]
 loki_default_tenant: application
 
-# Must match configure_opentelemetry's `tempo_stack_name`/`tempo_namespace`.
+# Must match configure_opentelemetry's values of the same name.
 tempo_stack_name: "{{ cluster_name }}-tempo"
 tempo_namespace: openshift-opentelemetry
-tempo_query_service: "{{ tempo_stack_name }}-query-frontend"
-tempo_query_port: 3200
+tempo_tenant_name: dev
 
 # Gate the Tempo datasource off when tracing isn't deployed in a given environment —
 # matches configure_opentelemetry's own enable flag of the same name.

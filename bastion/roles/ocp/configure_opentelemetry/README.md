@@ -39,12 +39,37 @@ Point application OTLP exporters at the Collector Service:
 `mode: deployment` `OpenTelemetryCollector` — verify the exact name against
 `oc get svc -n {{ otel_namespace }}` once the operator reconciles it.)
 
+## Tempo gateway and RBAC
+
+Confirmed live: direct access to the TempoStack's query-frontend wasn't
+reachable/authorized once `spec.tenants.mode: openshift` is set (needed for RBAC-gated
+multi-tenant trace access, the same reasoning as `configure_lokistack`'s tenant
+gateway). This role now enables `template.gateway` and disables
+`template.queryFrontend.jaegerQuery` (the gateway replaces direct Jaeger UI access),
+and creates `tempostack-traces-write`/`tempostack-traces-reader` ClusterRoles via
+`tempo-rbac.yaml.j2`, binding the write role to the Collector's own ServiceAccount
+(`{{ otel_collector_name }}-collector`). `configure_grafana` binds the reader role to
+its own Loki/Tempo reader ServiceAccount — see that role's README.
+
+The Collector's own `otlp_grpc` exporter now goes through the gateway
+(`tempo-{{ tempo_stack_name }}-gateway`) with a bearer-token authenticator (its own
+pod ServiceAccount token) and `X-Scope-OrgID: {{ tempo_tenant_name }}`, replacing the
+old insecure direct-to-distributor export. **Needs live verification**: the
+exporter's `tls.ca_file` points at
+`/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt`, which is not one of
+the files OpenShift projects into a pod's default ServiceAccount token volume (only
+`token`/`ca.crt`/`namespace` are) — confirm whether this path actually exists on a
+live collector pod, or whether the `OpenTelemetryCollector` CR needs an explicit
+`spec.volumes`/`volumeMounts` entry mounting the `openshift-service-ca.crt` ConfigMap
+there.
+
 ## Grafana wiring
 
-`roles/ocp/configure_grafana`'s Tempo `GrafanaDatasource` points at this role's
-TempoStack query-frontend Service (`tempo_stack_name` must match
-`configure_grafana`'s `tempo_stack_name` default). Set `opentelemetry_tempo_enabled:
-false` in both roles together to skip tracing entirely for an environment.
+`roles/ocp/configure_grafana`'s Tempo `GrafanaDatasource` goes through the gateway
+above, the same way its Loki datasources do (`tempo_stack_name`/`tempo_namespace`
+must match `configure_grafana`'s values of the same name). Set
+`opentelemetry_tempo_enabled: false` in both roles together to skip tracing entirely
+for an environment.
 
 ## OperatorGroup scoping
 
@@ -79,6 +104,7 @@ creating its own.
 | `tempo_size` | `1x.extra-small` | Smallest documented TempoStack size tier; bump per-environment once real trace volume is known. |
 | `tempo_stack_name` | `{{ cluster_name }}-tempo` | **Must match** `configure_grafana`'s `tempo_stack_name`. |
 | `tempo_storage_class` | `{{ lvms_vg_name \| default('vg1') }}` | Block storage for TempoStack's own local/WAL storage. |
+| `tempo_tenant_name` / `tempo_tenant_id` | `dev` / fixed UUID | Single-tenant config for the TempoStack gateway's RBAC — see "Tempo gateway and RBAC" above. |
 | `opentelemetry_tempo_enabled` | `true` | Master switch; `configure_grafana` reads the same var name to gate its Tempo datasource. |
 | `otel_collector_name` | `{{ cluster_name }}-otel-collector` | Name of the `OpenTelemetryCollector` CR. |
 
@@ -87,15 +113,17 @@ creating its own.
 - Subscription package names `opentelemetry-product` and `tempo-product` are the
   typical Red Hat OperatorHub names for these builds — **verify** against the
   mirrored catalog; these have been known to change during rebrands.
-- The Collector's exporter endpoint (`{{ tempo_stack_name }}-distributor`) and the
-  Grafana datasource's query-frontend Service name are both *assumed*
-  TempoStack-generated Service names — verify both against `oc get svc` once the
-  Tempo Operator CRD is installed, naming has shifted across operator releases.
+- The Collector's exporter endpoint (`tempo-{{ tempo_stack_name }}-gateway`) is an
+  *assumed* TempoStack-generated gateway Service name — verify against `oc get svc`
+  once the Tempo Operator CRD is installed, naming has shifted across operator
+  releases. See also the `service-ca.crt` mount caveat under "Tempo gateway and
+  RBAC" above.
 - `templates/tempo-storage-secret.yaml.j2` field names (`access_key_id`,
   `access_key_secret`, `bucket`, `endpoint`) — verify against
   `oc explain tempostack.spec.storage.secret` on a live cluster.
-- No readiness wait on the TempoStack's own component Deployments or the Collector
-  Deployment — only the two operator Deployments are polled.
+- No readiness wait on the TempoStack's other component Deployments (distributor,
+  ingester, compactor, query-frontend) or the Collector Deployment — only the two
+  operator Deployments and the gateway are polled.
 - The `tempo-operator-controller-manager` vs `tempo-operator-controller` Deployment
   name used in the wait task is a best guess at the operator's generated name —
   confirm against `oc get deploy -n {{ tempo_namespace }}` and adjust if it differs.

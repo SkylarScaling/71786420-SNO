@@ -61,6 +61,18 @@ URL path, authenticating with a bearer token from a dedicated ServiceAccount
 `grafana-loki-namespace-reader` (namespace/project list, needed for Explore's
 namespace picker). `loki_default_tenant` picks which one is `isDefault`.
 
+## Tempo datasource: also gateway, not query-frontend
+
+Same reasoning and same ServiceAccount/token as the Loki datasources above: the
+Tempo datasource goes through `configure_opentelemetry`'s TempoStack gateway
+(`tempo-{{ tempo_stack_name }}-gateway`), tenant-scoped via `tempo_tenant_name` in
+the URL path, authenticating with `grafana_loki_token_secret`'s bearer token against
+the `tempostack-traces-reader` ClusterRole `grafana-loki-rbac.yaml.j2` binds to that
+same ServiceAccount (gated by `opentelemetry_tempo_enabled`, since that ClusterRole
+doesn't exist unless `configure_opentelemetry` creates it). See that role's README
+"Tempo gateway and RBAC" for the full picture, including the collector-side export
+path and ServiceAccount naming it shares with this binding.
+
 ## Variables
 
 | Variable | Default | Notes |
@@ -75,18 +87,15 @@ namespace picker). `loki_default_tenant` picks which one is `isDefault`.
 | `loki_gateway_service` / `loki_gateway_port` | `{{ loki_lokistack_name }}-gateway-http` / `8080` | LokiStack-generated gateway Service — see "Loki datasource" above. |
 | `loki_datasource_tenants` / `loki_default_tenant` | `[application, infrastructure, audit]` / `application` | One `GrafanaDatasource` per tenant — see "Loki datasource" above. |
 | `tempo_stack_name` / `tempo_namespace` | `{{ cluster_name }}-tempo` / `openshift-opentelemetry` | **Must match** `configure_opentelemetry`'s values of the same name. |
-| `tempo_query_service` / `tempo_query_port` | `{{ tempo_stack_name }}-query-frontend` / `3200` | Derived TempoStack Service name/port — verify against a live cluster. Still query-frontend direct, not gateway — `configure_opentelemetry` doesn't have a tenant gateway yet (tracked against `configure_lokistack`'s equivalent gap). |
+| `tempo_tenant_name` | `dev` | **Must match** `configure_opentelemetry`'s value of the same name — see "Tempo datasource" above. |
 | `opentelemetry_tempo_enabled` | `true` | Gates the Tempo datasource creation. |
 
 ## Known gaps / needs live-cluster verification
 
-- The Tempo datasource still points at the TempoStack's query-frontend Service
-  directly — unlike Loki, `configure_opentelemetry` doesn't yet configure a tenant
-  gateway, so there's nothing to switch to. Revisit together if/when that role gains
-  one.
-- `tempo_query_service` Service-name convention (`<name>-query-frontend`) is the
-  documented TempoStack naming pattern but hasn't been confirmed against a live
-  cluster for the exact operator version in use — verify with
-  `oc get svc -n {{ tempo_namespace }}` after the CR reconciles.
+- The Tempo gateway Service name (`tempo-{{ tempo_stack_name }}-gateway`) is an
+  *assumed* TempoStack-generated name — verify against `oc get svc -n
+  {{ tempo_namespace }}` after the CR reconciles. See also
+  `configure_opentelemetry`'s README for the `service-ca.crt` mount caveat on the
+  collector side of the same gateway.
 - No readiness wait on the `Grafana` CR's own Deployment or on the `GrafanaDatasource`
   reconcile status — only the operator Deployment is polled.

@@ -15,18 +15,23 @@ spec:
             endpoint: 0.0.0.0:4318
     processors:
       batch: {}
+    extensions:
+      bearertokenauth:
+        filename: /var/run/secrets/kubernetes.io/serviceaccount/token
     exporters:
-      # Standard TempoStack-generated distributor Service, listening for OTLP gRPC
-      # trace ingest. VERIFY exact Service name/port against a live cluster
-      # (`oc get svc -n {{ tempo_namespace }}`) once the Tempo Operator CRD is
-      # installed — naming has shifted across operator releases.
-      otlp:
-        endpoint: "{{ tempo_stack_name }}-distributor.{{ tempo_namespace }}.svc.cluster.local:4317"
+      # Through the TempoStack gateway, tenant-scoped — see README "Tempo gateway and RBAC".
+      otlp_grpc:
+        endpoint: "tempo-{{ tempo_stack_name }}-gateway.{{ tempo_namespace }}.svc.cluster.local:8090"
         tls:
-          insecure: true
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
+        auth:
+          authenticator: bearertokenauth
+        headers:
+          X-Scope-OrgID: {{ tempo_tenant_name }}
     service:
+      extensions: [bearertokenauth]
       pipelines:
         traces:
           receivers: [otlp]
           processors: [batch]
-          exporters: [otlp]
+          exporters: [otlp_grpc]
