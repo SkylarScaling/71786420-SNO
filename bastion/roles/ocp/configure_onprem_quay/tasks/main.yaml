@@ -81,3 +81,56 @@
   until: quay_app_deploy.resources | length > 0
   retries: 30
   delay: 20
+
+- name: Wait for the Quay Route to be created
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: openshift-quay
+    label_selectors:
+      - "quay-component=quay"
+  register: quay_route
+  until: >
+    quay_route.resources | length > 0
+    and quay_route.resources[0].status.ingress | default([]) | length > 0
+  retries: 30
+  delay: 15
+
+# Quay's Route uses the default Ingress Controller's cert (route/tls both managed by
+# the operator) — image pulls against its hostname fail trust validation unless
+# clients trust that CA. image.config.openshift.io's additionalTrustedCA is keyed by
+# registry hostname, so this only needs the Ingress CA, not the full node trust store.
+- name: Read the default Ingress Controller's CA bundle
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: v1
+    kind: ConfigMap
+    namespace: openshift-config-managed
+    name: default-ingress-cert
+  register: quay_ingress_ca_configmap
+
+- name: Create a ConfigMap trusting the Ingress CA for Quay's registry hostname
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ cluster_name }}-quay-ingress-ca"
+        namespace: openshift-config
+      data:
+        "{{ quay_route.resources[0].status.ingress[0].host }}": "{{ quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'] }}"
+
+- name: Trust the Ingress CA for image pulls against Quay's Route
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: config.openshift.io/v1
+    kind: Image
+    name: cluster
+    definition:
+      spec:
+        additionalTrustedCA:
+          name: "{{ cluster_name }}-quay-ingress-ca"
+    merge_type: strategic-merge

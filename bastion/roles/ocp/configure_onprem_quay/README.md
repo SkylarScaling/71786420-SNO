@@ -48,6 +48,25 @@ reconciles the change and rolls out the application pods on its own.
   application's own database, even though sharing would save a bit more footprint.
   Revisit if resource pressure becomes a real constraint.
 
+## Trusting the Ingress CA for image pulls
+
+`route`/`tls` are both operator-managed (see `quayregistry.yaml.j2`), so Quay's
+externally-reachable hostname serves a cert signed by the cluster's default Ingress
+Controller CA, not a well-known public CA. Without explicitly trusting that CA,
+`podman`/`crio` image pulls against Quay's Route hostname fail certificate
+validation. There was no code for this anywhere in the repo; the previous workaround
+was a one-off `oc patch image.config.openshift.io` run by hand.
+
+This role now reads the Ingress CA from the `default-ingress-cert` ConfigMap in
+`openshift-config-managed` (the standard, documented source — no need to extract the
+router's TLS Secret directly), writes it into a ConfigMap in `openshift-config` keyed
+by Quay's actual Route hostname (read from the Route's own `status.ingress`, not
+guessed), and points `image.config.openshift.io/cluster`'s
+`spec.additionalTrustedCA.name` at it. **Caveat**: that field takes exactly one
+ConfigMap reference — if another role ever needs to trust a second registry's CA,
+both hostnames need to live as separate keys in the *same* ConfigMap, not a second
+`additionalTrustedCA` patch (which would silently replace this one).
+
 ## Operator and app readiness checks
 
 Both readiness checks use label selectors rather than predictable names — **confirmed
