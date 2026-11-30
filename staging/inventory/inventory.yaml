@@ -90,7 +90,9 @@ all:
     # --- Backup/log export egress (roles/ocp/configure_mcg_backup_export) ---
     # Relays staged S3 data out to a real external target via staging. See
     # docs/bare-metal-architecture.md §8.
-    backup_egress_mode: both   # network | media | both — this customer wants both available
+    backup_egress_mode: internal   # network | media | both | internal — testing the internal on-prem path today
+    backup_internal_target_type: local
+    backup_internal_target_path: ""   # TODO: real already-mounted path on the bastion (NFS/CIFS/USB mount point)
     backup_external_s3_endpoint: ""   # TODO: real external S3 target
     backup_external_s3_bucket: ""     # TODO
     backup_external_s3_access_key: "" # TODO — move to ansible-vault before committing a real value
