@@ -114,6 +114,44 @@
   retries: 30
   delay: 20
 
+# ocs-operator auto-creates this BackingStore once NooBaa is Ready — wait for it
+# rather than guessing the timing, since the patch below needs it to already exist.
+- name: Wait for the default BackingStore to be created
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    namespace: openshift-storage
+    name: noobaa-default-backing-store
+  register: mcg_backing_store
+  until: mcg_backing_store.resources | length > 0
+  retries: 30
+  delay: 10
+
+# Default pv-pool pod compute resources are too small for real workload — bump via
+# spec.pvPool.resources (the same ResourceRequirements struct that also holds the
+# PVC's storage request, left untouched here — see README "Known gaps" for why
+# storage sizing isn't wired in alongside this). merge_type keeps ocs-operator's
+# other pvPool fields (storageClass, numVolumes, the storage request) untouched.
+- name: Bump the default BackingStore's pod compute resources
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    namespace: openshift-storage
+    name: noobaa-default-backing-store
+    definition:
+      spec:
+        pvPool:
+          resources:
+            requests:
+              memory: "{{ mcg_backing_store_memory_request }}"
+              cpu: "{{ mcg_backing_store_cpu_request }}"
+            limits:
+              memory: "{{ mcg_backing_store_memory_limit }}"
+              cpu: "{{ mcg_backing_store_cpu_limit }}"
+    merge_type: strategic-merge
+
 - name: Read the auto-generated NooBaa admin credentials
   kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"

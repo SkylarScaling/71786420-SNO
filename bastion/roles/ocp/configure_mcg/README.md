@@ -60,7 +60,10 @@ Delete-policy `vg1` default instead.
    standalone`, and waits for `StorageCluster.status.phase == Ready`.
 6. Waits for the `NooBaa` CR `ocs-operator` creates from that `StorageCluster` to
    reach `status.phase == Ready`.
-7. Reads the operator-generated `noobaa-admin` Secret and the NooBaa S3 `Route`, then
+7. Waits for the default `BackingStore` CR `ocs-operator` auto-creates from that
+   `NooBaa`, then bumps its pod compute resources — see "Backing-store compute
+   resources" below.
+8. Reads the operator-generated `noobaa-admin` Secret and the NooBaa S3 `Route`, then
    exposes `mcg_s3_endpoint`, `mcg_s3_access_key`, `mcg_s3_secret_key` as facts on
    `localhost` (same `delegate_to: localhost` / `delegate_facts: true` pattern
    `deploy_mirror_registry` uses for `mirror_registry_ca_cert`), for downstream roles
@@ -73,6 +76,8 @@ Delete-policy `vg1` default instead.
 | `mcg_channel` | `"{{ operator_catalog.odf.channel }}"` | The `odf-operator` package's channel — single source is `operator_catalog.odf.channel` in `staging/inventory/inventory.yaml`, shared with every ODF sub-package's mirrored pin — see "Why odf-operator needs so many sub-packages mirrored" below. |
 | `mcg_backing_pvc_size` | `500Gi` | Intended size for the default backing store's PV-pool volume — **not yet wired into `templates/storagecluster.yaml.j2`**, see "Known gaps" below. Must fit under the RAID5 array's usable capacity alongside other LVMS-backed PVs — override per-environment. |
 | `mcg_backing_storage_class` | `"{{ lvms_retain_storage_class_name \| default('vg1-retain') }}"` | Defaults to `configure_lvms`'s Retain-policy StorageClass, not the shared `vg1` (Delete) default — see "Hard dependency" above. Passed as `spec.multiCloudGateway.dbStorageClassName` on the `StorageCluster` CR. |
+| `mcg_backing_store_memory_request` / `_limit` | `1Gi` / `2Gi` | Pod compute resources for the default BackingStore's pv-pool pods — see "Backing-store compute resources" below. Placeholder values, not yet tuned against real workload. |
+| `mcg_backing_store_cpu_request` / `_limit` | `200m` / `1` | Same placeholder caveat as the memory values above. |
 
 ## Why `odf-operator` needs so many sub-packages mirrored
 
@@ -139,15 +144,35 @@ rely on a rerun, this role now waits for the `storageclusters.ocs.openshift.io` 
 own `Established` condition before applying the CR — the standard Kubernetes signal
 that a CRD is fully registered and ready to accept objects.
 
+## Backing-store compute resources
+
+NooBaa's default pv-pool pods come up with small built-in CPU/memory requests —
+too small once the backing store carries real bucket traffic (LokiStack chunks,
+Tempo blocks, Quay's registry storage, OADP backups all land here). There was no
+code for this anywhere in the repo; the previous workaround was a one-off `oc patch`
+against the auto-created `noobaa-default-backing-store` `BackingStore` CR. This role
+now waits for that CR to exist (created by `ocs-operator` once `NooBaa` is Ready,
+not something this role creates itself), then patches only
+`spec.pvPool.resources.requests`/`.limits`' `memory`/`cpu` keys — leaving the
+`storage` request, `storageClass`, and `numVolumes` fields `ocs-operator` manages
+alone (`merge_type: strategic-merge` merges map keys rather than replacing the whole
+`resources` block).
+
+**Deliberately not bundled with backing-store sizing** (see "Known gaps" below):
+`spec.pvPool.resources.requests.storage` is also part of this same struct, but
+changing it after the pv-pool's `StatefulSet` already exists would hit Kubernetes'
+immutable `volumeClaimTemplates` restriction — resizing the storage request needs a
+different, not-yet-designed approach (recreating the backing store, or relying on
+`StorageClass` volume expansion if the underlying one supports it), unlike CPU/memory
+which `ocs-operator` can roll out as a normal pod update.
+
 ## Known gaps / verify against a live cluster
 
-- **Backing-store sizing**: `mcg_backing_pvc_size` isn't wired into
-  `templates/storagecluster.yaml.j2` at all yet — `spec.multiCloudGateway` has no
-  documented size field, and the NooBaa CR `ocs-operator` creates from it has
-  historically defaulted its auto-created default backing store to a fixed per-volume
-  size (around 50Gi). Wiring in a real size likely means creating an explicit
-  `BackingStore` CR (type `pv-pool`) referencing `mcg_backing_pvc_size` after
-  `StorageCluster`/`NooBaa` come up, rather than relying on either CR's implicit
-  default — not yet implemented, confirm against a live cluster.
+- **Backing-store sizing**: `mcg_backing_pvc_size` isn't wired in anywhere yet —
+  see "Backing-store compute resources" above for why it can't simply be added
+  alongside the CPU/memory bump.
+- **Backing-store compute values**: `mcg_backing_store_*_request`/`_limit` are
+  placeholders, not confirmed against real workload on a live cluster — the customer's
+  own fix was a one-off patch without captured values.
 - **S3 Route name**: assumed to be `s3` in `openshift-storage` (NooBaa's standard
   generated route) — confirm once the operator is actually installed.

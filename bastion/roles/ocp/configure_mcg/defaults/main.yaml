@@ -11,3 +11,11 @@ mcg_backing_pvc_size: 500Gi
 # (OADP backups, app data), which has no separate durable copy elsewhere. Confirmed
 # live: previously fell back to Delete-policy vg1.
 mcg_backing_storage_class: "{{ lvms_retain_storage_class_name | default((lvms_vg_name | default('vg1')) + '-retain') }}"
+
+# Placeholder values, bumped up from NooBaa's small pv-pool pod defaults — confirm
+# against real workload before treating these as tuned. See README "Backing-store
+# compute resources".
+mcg_backing_store_memory_request: 1Gi
+mcg_backing_store_memory_limit: 2Gi
+mcg_backing_store_cpu_request: 200m
+mcg_backing_store_cpu_limit: "1"
