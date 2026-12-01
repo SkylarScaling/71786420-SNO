@@ -9,3 +9,10 @@ quay_storage_size: 200Gi
 # re-run) if that changes; horizontalpodautoscaler stays unmanaged either way (no
 # autoscaling), so this is the only replica control.
 quay_replicas: 1
+
+# OCP Console application-menu dropdown entry — same section name used by
+# configure_grafana's own ConsoleLink (role defaults aren't shared, so duplicated
+# rather than centralized; keep both in sync if the section name changes). No
+# imageURL set — this is a fully disconnected cluster, so an external icon URL would
+# never load in-browser anyway.
+console_link_section: "SNO Platform Tools"

@@ -4,7 +4,10 @@
 # route at all, so it can't replicate there itself. The actual data relay (through
 # the bastion and staging) is bastion/playbooks/export-backup.yaml (plus
 # staging/playbooks/receive-backup.yaml), run periodically/on-demand, not as part of
-# this setup. Depends on configure-storage.yaml having run configure_mcg first.
+# this setup. configure_scheduled_backup_export automates calling that same playbook
+# for the media/internal egress modes only — see that role's README for why
+# network/both still have to stay manual. Depends on configure-storage.yaml having
+# run configure_mcg first.
 - name: Configure OADP backup / DR
   hosts: localhost
   connection: local
@@ -22,3 +25,12 @@
   tasks:
     - include_role:
         name: configure_mcg_backup_export
+
+- name: Schedule automatic media/internal backup export
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [configure_backup, configure_scheduled_backup_export]
+  tasks:
+    - include_role:
+        name: configure_scheduled_backup_export

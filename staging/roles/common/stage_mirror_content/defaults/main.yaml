@@ -127,3 +127,5 @@ oc_mirror_additional_images:
   - registry.redhat.io/rhel10/support-tools:1786467197
   - registry.redhat.io/rhel10/rhel-guest-image:latest
   - registry.access.redhat.com/ubi9/python-312:9.8-1786510252
+  # Used by configure_scheduled_backup_export's CronJob to SSH to the bastion.
+  - registry.redhat.io/rhel9/openssh-client:latest

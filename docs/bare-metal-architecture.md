@@ -422,6 +422,15 @@ only validates the vars required for whichever mode and target type are active �
 applies no CRs. See `push_backup_to_internal_target`/`push_backup_to_external_target`'s
 READMEs for the full per-type variable list.
 
+**Scheduling it automatically**: `bastion/roles/ocp/configure_scheduled_backup_export`
+runs an in-cluster `CronJob` that SSHes to the bastion and triggers
+`export-backup.yaml` on a schedule, so this doesn't have to stay a manually-triggered
+run. Only `media`/`internal` are supported here — `network`/`both` still require a
+human-initiated run, since automating them would mean giving a cluster workload a
+credential chain that eventually reaches the public internet, which the
+fully-disconnected design above deliberately avoids. See that role's README for the
+SSH-key trust-boundary tradeoff this introduces and how to restrict it.
+
 **Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
 just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
 writes Velero backups to, including stateful-workload PV data captured via kopia.

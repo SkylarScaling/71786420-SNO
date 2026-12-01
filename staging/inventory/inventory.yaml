@@ -98,6 +98,14 @@ all:
     backup_external_s3_access_key: "" # TODO — move to ansible-vault before committing a real value
     backup_external_s3_secret_key: "" # TODO — move to ansible-vault before committing a real value
 
+    # --- Scheduled/automatic backup export (roles/ocp/configure_scheduled_backup_export) ---
+    # Automates calling bastion/playbooks/export-backup.yaml on a schedule instead of
+    # relying on a human to run it — media/internal egress only, see that role's README.
+    scheduled_backup_export_enabled: true
+    scheduled_backup_export_egress_mode: internal   # media | internal
+    scheduled_backup_export_bastion_host: "192.168.1.10"   # TODO: bastion's own IP, reachable from the SNO node
+    scheduled_backup_export_bastion_user: ""               # TODO: SSH user on the bastion the CronJob authenticates as
+
     # --- Log forwarding target ---
     log_forward_endpoint: "https://siem.example.com:9200"
 

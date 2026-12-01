@@ -95,3 +95,32 @@
     state: present
     template: grafana-datasource-prometheus.yaml.j2
   no_log: true
+
+- name: Wait for the Grafana Route to be created
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ grafana_namespace }}"
+  register: grafana_route
+  until: >
+    grafana_route.resources | length > 0
+    and grafana_route.resources[0].status.ingress | default([]) | length > 0
+  retries: 30
+  delay: 15
+
+- name: Add a ConsoleLink for Grafana
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: console.openshift.io/v1
+      kind: ConsoleLink
+      metadata:
+        name: "{{ cluster_name }}-grafana"
+      spec:
+        location: ApplicationMenu
+        applicationMenu:
+          section: "{{ console_link_section }}"
+        text: Grafana
+        href: "https://{{ grafana_route.resources[0].status.ingress[0].host }}"

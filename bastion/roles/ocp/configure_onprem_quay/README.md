@@ -67,6 +67,14 @@ ConfigMap reference — if another role ever needs to trust a second registry's 
 both hostnames need to live as separate keys in the *same* ConfigMap, not a second
 `additionalTrustedCA` patch (which would silently replace this one).
 
+## ConsoleLink
+
+A `ConsoleLink` (`<cluster_name>-quay`) is added to the OCP console's application
+menu, under `console_link_section` (default `SNO Platform Tools` — same section name
+`configure_grafana`'s own ConsoleLink uses), pointing at Quay's Route hostname (read
+from `quay_route`, already fetched for the Ingress-CA trust task above — no separate
+lookup needed).
+
 ## Operator and app readiness checks
 
 Both readiness checks use label selectors rather than predictable names — **confirmed

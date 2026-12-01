@@ -19,8 +19,18 @@ metrics, and traces on this SNO test harness.
 - Grafana now runs in its own `grafana_namespace` (default `grafana`), not
   `configure_lokistack`'s — don't move it back into `openshift-logging`, see "Why
   Grafana has its own namespace" below.
+- Adds a `ConsoleLink` to the OCP console's application menu pointing at Grafana's
+  Route — see "ConsoleLink" below.
 
 ## Full Details:
+
+## ConsoleLink
+
+A `ConsoleLink` (`<cluster_name>-grafana`) is added to the OCP console's application
+menu, under `console_link_section` (default `SNO Platform Tools` — same section name
+`configure_onprem_quay`'s own ConsoleLink uses), pointing at Grafana's Route hostname.
+Polls for the Route's `status.ingress` the same way `configure_onprem_quay` does for
+Quay's, since the Grafana Operator creates it asynchronously after the `Grafana` CR.
 
 ## Prometheus datasource: connecting to platform monitoring
 

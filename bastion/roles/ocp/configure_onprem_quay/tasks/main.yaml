@@ -134,3 +134,19 @@
         additionalTrustedCA:
           name: "{{ cluster_name }}-quay-ingress-ca"
     merge_type: strategic-merge
+
+- name: Add a ConsoleLink for Quay
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: console.openshift.io/v1
+      kind: ConsoleLink
+      metadata:
+        name: "{{ cluster_name }}-quay"
+      spec:
+        location: ApplicationMenu
+        applicationMenu:
+          section: "{{ console_link_section }}"
+        text: Quay
+        href: "https://{{ quay_route.resources[0].status.ingress[0].host }}"
