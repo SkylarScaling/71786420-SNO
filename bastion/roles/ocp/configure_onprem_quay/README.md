@@ -52,7 +52,7 @@ reconciles the change and rolls out the application pods on its own.
   application's own database, even though sharing would save a bit more footprint.
   Revisit if resource pressure becomes a real constraint.
 
-## Trusting the Ingress CA for image pulls
+## Trusting the mirror registry and Quay Ingress CAs for image pulls
 
 `route`/`tls` are both operator-managed (see `quayregistry.yaml.j2`), so Quay's
 externally-reachable hostname serves a cert signed by the cluster's default Ingress
@@ -61,18 +61,31 @@ Controller CA, not a well-known public CA. Without explicitly trusting that CA,
 validation. There was no code for this anywhere in the repo; the previous workaround
 was a one-off `oc patch image.config.openshift.io` run by hand.
 
-This role now reads the Ingress CA from the `default-ingress-cert` ConfigMap in
+This role reads the Ingress CA from the `default-ingress-cert` ConfigMap in
 `openshift-config-managed` (the standard, documented source — no need to extract the
 router's TLS Secret directly), writes it into a ConfigMap in `openshift-config` keyed
 by Quay's actual Route hostname (read from the Route's own `status.ingress`, not
 guessed), and points `image.config.openshift.io/cluster`'s
-`spec.additionalTrustedCA.name` at it. **Caveat**: that field takes exactly one
-ConfigMap reference — if another role ever needs to trust a second registry's CA,
-both hostnames need to live as separate keys in the *same* ConfigMap, not a second
-`additionalTrustedCA` patch (which would silently replace this one). `Image` is a
-CRD-backed aggregated-API type, which doesn't support `merge_type: strategic-merge` —
-confirmed live (customer hit a 415 Unsupported Media Type) — so this patch uses
-`merge_type: merge` (RFC 7386) instead.
+`spec.additionalTrustedCA.name` at it.
+
+**That same ConfigMap also carries the bastion's own bootstrap mirror registry's CA**
+(`roles/common/deploy_mirror_registry`), keyed by `mirror_registry_quay_hostname`
+(port encoded as `..` instead of `:`, since ConfigMap data keys can't contain a
+colon — not yet confirmed against a live cluster, verify pulls from the mirror
+registry still work once this runs live). **Caveat**: `additionalTrustedCA` takes
+exactly one ConfigMap reference total — this is why both CAs are written into the
+*same* ConfigMap here rather than one patch per CA, which would silently replace
+whichever one isn't in the most recent patch. Confirmed live: an earlier version of
+this role only wrote Quay's own CA here, silently dropping the mirror registry's CA
+reference (image pulls against the mirror registry stopped being trusted via this CR,
+even though node-level OS trust via `additionalTrustBundle`/`generate_install_config`
+was unaffected) — if a third role ever needs to trust a fourth CA, add its hostname
+key to this same ConfigMap too, don't add a second `additionalTrustedCA` patch
+anywhere in the repo.
+
+`Image` is a CRD-backed aggregated-API type, which doesn't support `merge_type:
+strategic-merge` — confirmed live (customer hit a 415 Unsupported Media Type) — so
+this patch uses `merge_type: merge` (RFC 7386) instead.
 
 ## ConsoleLink
 

@@ -113,7 +113,21 @@
     name: default-ingress-cert
   register: quay_ingress_ca_configmap
 
-- name: Create a ConfigMap trusting the Ingress CA for Quay's registry hostname
+# The bastion's own bootstrap mirror registry (roles/common/deploy_mirror_registry)
+# also needs its CA trusted here, alongside Quay's — additionalTrustedCA only accepts
+# one ConfigMap reference total, so both have to live as separate hostname keys in
+# the SAME ConfigMap, not two separate patches (a second patch would silently replace
+# the first's reference, dropping whichever CA isn't in it — see the caveat below).
+# Re-read directly from the mirror-registry's own persisted install artifact (same
+# path deploy_mirror_registry itself reads, pinned to a stable cert across runs — see
+# that role's README) rather than relying on a fact set during an earlier, separate
+# playbook invocation.
+- name: Read the bastion's own mirror registry root CA
+  slurp:
+    src: "~/quay-install/quay-rootCA/rootCA.pem"
+  register: quay_mirror_registry_ca
+
+- name: Create a ConfigMap trusting the mirror registry and Quay Ingress CAs for image pulls
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
     state: present
@@ -125,10 +139,15 @@
         namespace: openshift-config
       data:
         "{{ quay_route.resources[0].status.ingress[0].host }}": "{{ quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'] }}"
+        # Port must be encoded as ".." not ":" — ConfigMap data keys can't contain a
+        # colon. Per OCP docs for additionalTrustedCA registry-keyed entries; not yet
+        # confirmed against a live cluster — verify pulls from the mirror registry
+        # actually succeed once this is live.
+        "{{ mirror_registry_quay_hostname }}..{{ mirror_registry_quay_port }}": "{{ quay_mirror_registry_ca['content'] | b64decode }}"
 
 # Image is a CRD-backed aggregated-API type, which doesn't support strategic-merge
 # (confirmed live: 415 Unsupported Media Type) — merge_type must be `merge` (RFC 7386).
-- name: Trust the Ingress CA for image pulls against Quay's Route
+- name: Trust the mirror registry and Quay Ingress CAs for image pulls
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: config.openshift.io/v1
