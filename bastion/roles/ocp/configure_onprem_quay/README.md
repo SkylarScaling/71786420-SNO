@@ -14,6 +14,10 @@ field on the `QuayRegistry` CR (see below) — bump it if that priority ever cha
 Backs Quay's registry storage with an object bucket from the `openshift-storage`
 NooBaa instance `roles/ocp/configure_mcg` provisions — this role must run after it.
 
+Deploys into `quay_namespace` (default `quay-enterprise` — this customer's own
+standing namespace convention for Quay; override per-environment in
+`staging/inventory/inventory.yaml` if a future environment needs something else).
+
 ## Storage downloads
 
 **Confirmed live**: `FEATURE_PROXY_STORAGE: true` is set so image-pull clients
@@ -85,7 +89,10 @@ live**, since the Quay Operator's own Deployment name embeds a patch version
 (`quay-operator.v3.13.11`, etc.) that shifts on every operator update, and the
 `quay-app` Deployment's generated name includes the QuayRegistry name:
 
-- Operator Deployment: `operators.coreos.com/quay-operator.openshift-quay` (OLM's own
-  generated label, not a hardcoded versioned name).
+- Operator Deployment: `operators.coreos.com/quay-operator.{{ quay_namespace }}`
+  (OLM's own generated label, not a hardcoded versioned name — namespace-dependent,
+  so it's templated rather than assumed).
 - App Deployment: `quay-component=quay` (not `quay-component=quay-app` — confirmed
   against a live install; the `-app` suffix doesn't appear in the actual label).
+- Route: `quay-component=quay-app-route` — confirmed live that `quay-component=quay`
+  alone matches multiple Quay-managed resources, not just the Route.

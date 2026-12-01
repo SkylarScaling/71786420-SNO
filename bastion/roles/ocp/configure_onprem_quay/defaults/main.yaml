@@ -2,6 +2,12 @@
 # Single source is staging/inventory/inventory.yaml's operator_catalog.quay.channel
 # (shared with stage_mirror_content's mirrored pin).
 quay_channel: "{{ operator_catalog.quay.channel }}"
+
+# quay-enterprise is this customer's own standing namespace convention for Quay,
+# confirmed by them — deliberately not the generic openshift-quay default. Still
+# override-able per-environment via staging/inventory/inventory.yaml if a future
+# environment needs something else.
+quay_namespace: quay-enterprise
 quay_storage_class: "{{ lvms_vg_name | default('vg1') }}"
 quay_storage_size: 200Gi
 # Single replica by default — no HA requirement at this scale, and keeping Quay

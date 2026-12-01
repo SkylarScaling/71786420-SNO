@@ -2,7 +2,7 @@ apiVersion: quay.redhat.com/v1
 kind: QuayRegistry
 metadata:
   name: {{ cluster_name }}-quay
-  namespace: openshift-quay
+  namespace: {{ quay_namespace }}
 spec:
   configBundleSecret: {{ cluster_name }}-quay-config-bundle
   components:

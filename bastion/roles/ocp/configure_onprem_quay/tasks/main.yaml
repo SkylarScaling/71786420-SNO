@@ -10,9 +10,9 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: apps/v1
     kind: Deployment
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     label_selectors:
-      - operators.coreos.com/quay-operator.openshift-quay
+      - "operators.coreos.com/quay-operator.{{ quay_namespace }}"
   register: quay_deploy
   until: quay_deploy.resources | length > 0
   retries: 30
@@ -29,7 +29,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: objectbucket.io/v1alpha1
     kind: ObjectBucketClaim
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_status
   until: >
@@ -43,7 +43,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: v1
     kind: ConfigMap
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_configmap
 
@@ -52,7 +52,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: v1
     kind: Secret
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_secret
 
@@ -74,7 +74,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: apps/v1
     kind: Deployment
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     label_selectors:
       - "quay-component=quay"
   register: quay_app_deploy
@@ -82,14 +82,17 @@
   retries: 30
   delay: 20
 
+# quay-component=quay matches multiple Quay-managed resources, not just the Route —
+# confirmed live, quay-component=quay-app-route is the Route-specific label the
+# operator actually sets.
 - name: Wait for the Quay Route to be created
   kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: route.openshift.io/v1
     kind: Route
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     label_selectors:
-      - "quay-component=quay"
+      - "quay-component=quay-app-route"
   register: quay_route
   until: >
     quay_route.resources | length > 0
