@@ -123,6 +123,8 @@
       data:
         "{{ quay_route.resources[0].status.ingress[0].host }}": "{{ quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'] }}"
 
+# Image is a CRD-backed aggregated-API type, which doesn't support strategic-merge
+# (confirmed live: 415 Unsupported Media Type) — merge_type must be `merge` (RFC 7386).
 - name: Trust the Ingress CA for image pulls against Quay's Route
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -133,7 +135,7 @@
       spec:
         additionalTrustedCA:
           name: "{{ cluster_name }}-quay-ingress-ca"
-    merge_type: strategic-merge
+    merge_type: merge
 
 - name: Add a ConsoleLink for Quay
   kubernetes.core.k8s:

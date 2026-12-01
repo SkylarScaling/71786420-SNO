@@ -14,26 +14,37 @@ chosen).
   role's dashboard panels reference that role's `Prometheus` `GrafanaDatasource` by
   name; running this first will create a dashboard with a dangling datasource
   reference.
-- One panel (PVC free space) is enabled by default — it uses
-  `kubelet_volume_stats_available_bytes`/`_capacity_bytes`, a standard Kubernetes
-  metric, safe to ship without live-cluster verification.
-- Two more panels (LVM volume-group space, NooBaa system health) are included but
-  `enabled: false` — see "Known gaps" below before flipping them on.
+- All three panels are enabled: PVC free space (`kubelet_volume_stats_*`, a standard
+  Kubernetes metric, always safe), plus LVM thin pool fill and NooBaa backing-store
+  fill, both confirmed live 2026-12-01 — see "Known gaps" below, their displayed
+  numbers are correct but not yet meaningfully "tuned" to anything (no thresholds
+  here, unlike the matching alerts).
 - Panels are data-driven (`storage_dashboard_panels`, same shape as
   `configure_custom_alerts`' `custom_alert_rule_groups`) — add or enable more by
   editing `defaults/main.yaml`, not the template.
 
 ## Full Details:
 
+## Why grafana_namespace/grafana_instance_name are duplicated here
+
+This role's templates reference `grafana_namespace`/`grafana_instance_name`, both
+`configure_grafana`'s own defaults — but playbooks in this repo use `include_role`,
+not `roles:`, so role defaults don't leak between sibling roles in the same play.
+Confirmed live: this role failed to find those variables until they were added
+directly to its own `defaults/main.yaml` too. Keep both copies in sync if either
+value ever changes.
+
 ## Known gaps / needs live-cluster verification
 
-`topolvm_volumegroup_available_bytes`/`_size_bytes` (LVM volume-group panel) and
-`NooBaa_system_health` (NooBaa panel) are the same unverified placeholder metric
-names already tracked in `roles/ocp/configure_custom_alerts`' README for its
-`storage-lvms`/`storage-noobaa` alert groups — confirm both against the OCP
-console's Observe > Metrics page (or `oc exec` into a Prometheus pod) once a live
-cluster is reachable, and resolve this role's panels and that role's alerts
-together, since they depend on the same metric names.
+`topolvm_thinpool_data_percent` (LVM panel) and
+`(NooBaa_total_usage / NooBaa_system_capacity) * 100` (NooBaa panel) are the same
+metrics `roles/ocp/configure_custom_alerts`' `storage-lvms`/`storage-noobaa` alert
+groups now use — confirmed to exist live 2026-12-01 (see that role's README "Why
+percent-used, not percent-free" for why these two specific metrics were chosen over
+the original available/capacity guesses). `NooBaa_total_usage` is confirmed to
+exist but not yet confirmed to be scoped to this repo's one pv-pool backing store
+specifically — keep this role's panel expression and that role's alert expression in
+sync if that turns out to need a different metric/label selector.
 
 ## Legend-template escaping
 

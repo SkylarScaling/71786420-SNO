@@ -65,7 +65,10 @@ guessed), and points `image.config.openshift.io/cluster`'s
 `spec.additionalTrustedCA.name` at it. **Caveat**: that field takes exactly one
 ConfigMap reference — if another role ever needs to trust a second registry's CA,
 both hostnames need to live as separate keys in the *same* ConfigMap, not a second
-`additionalTrustedCA` patch (which would silently replace this one).
+`additionalTrustedCA` patch (which would silently replace this one). `Image` is a
+CRD-backed aggregated-API type, which doesn't support `merge_type: strategic-merge` —
+confirmed live (customer hit a 415 Unsupported Media Type) — so this patch uses
+`merge_type: merge` (RFC 7386) instead.
 
 ## ConsoleLink
 

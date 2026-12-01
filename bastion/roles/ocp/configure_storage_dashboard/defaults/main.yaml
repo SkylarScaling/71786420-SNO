@@ -9,16 +9,24 @@ storage_dashboard_panels:
     unit: percent
     legend: "{{ '{{' }} persistentvolumeclaim {{ '}}' }}"
 
-  - title: "LVM Volume Group Free Space (%)"
-    enabled: false   # unverified metric names — see README "Known gaps" before enabling
-    expr: "(topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) * 100"
+  - title: "LVM Thin Pool Used (%)"
+    enabled: true   # metric confirmed live 2026-12-01 — see configure_custom_alerts' README "Why percent-used, not percent-free"
+    expr: "topolvm_thinpool_data_percent"
     unit: percent
     legend: "{{ '{{' }} device_class {{ '}}' }}"
 
-  - title: "NooBaa System Health"
-    enabled: false   # unverified metric name, placeholder — see README "Known gaps"
-    expr: "NooBaa_system_health"
-    unit: none
+  - title: "NooBaa Backing Store Used (%)"
+    enabled: true   # metric confirmed live 2026-12-01 — same source as configure_custom_alerts' storage-noobaa group
+    expr: "(NooBaa_total_usage / NooBaa_system_capacity) * 100"
+    unit: percent
     legend: "NooBaa"
 
 storage_dashboard_name: "{{ cluster_name }}-storage-dashboard"
+
+# Duplicated from configure_grafana's own defaults, not inherited from it — playbooks
+# in this repo use include_role, not roles:, so role defaults don't leak between
+# sibling roles in the same play. Confirmed live: this role failed looking up
+# grafana_namespace/grafana_instance_name until they were added here directly. Keep
+# in sync with configure_grafana/defaults/main.yaml if either changes.
+grafana_namespace: grafana
+grafana_instance_name: "{{ cluster_name }}-grafana"

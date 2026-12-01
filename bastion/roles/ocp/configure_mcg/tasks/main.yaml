@@ -27,8 +27,10 @@
     name: cluster
   register: mcg_console_config
 
-# spec.plugins has no merge key, so a strategic-merge patch replaces the whole list —
-# read the existing list first and add odf-console rather than overwriting it.
+# spec.plugins has no merge key, so a patch replaces the whole list — read the
+# existing list first and add odf-console rather than overwriting it. Console is a
+# CRD-backed aggregated-API type, so merge_type must be `merge` (RFC 7386), not
+# `strategic-merge` — confirmed live: strategic-merge 415s against this kind.
 - name: Enable the odf-console plugin
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -38,7 +40,7 @@
     definition:
       spec:
         plugins: "{{ (mcg_console_config.resources[0].spec.plugins | default([]) + ['odf-console']) | unique }}"
-    merge_type: strategic-merge
+    merge_type: merge
 
 - name: Get the (single) cluster node name
   kubernetes.core.k8s_info:
@@ -133,6 +135,8 @@
 # PVC's storage request, left untouched here — see README "Known gaps" for why
 # storage sizing isn't wired in alongside this). merge_type keeps ocs-operator's
 # other pvPool fields (storageClass, numVolumes, the storage request) untouched.
+# BackingStore is a CRD, which doesn't support strategic-merge (confirmed live: 415
+# Unsupported Media Type) — merge_type must be `merge` (RFC 7386) instead.
 - name: Bump the default BackingStore's pod compute resources
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -150,7 +154,75 @@
             limits:
               memory: "{{ mcg_backing_store_memory_limit }}"
               cpu: "{{ mcg_backing_store_cpu_limit }}"
-    merge_type: strategic-merge
+    merge_type: merge
+
+# ocs-operator's auto-created default BackingStore hardcodes its pv-pool PVC at 50Gi,
+# with no StorageCluster field to override it (see README "Backing-store sizing") —
+# create a second, correctly-sized BackingStore and repoint the default BucketClass at
+# it below, rather than trying to resize the 50Gi one's immutable PVC in place.
+- name: Create a correctly-sized BackingStore
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: backingstore-sized.yaml.j2
+
+- name: Wait for the sized BackingStore to report Ready
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    namespace: openshift-storage
+    name: "{{ mcg_sized_backing_store_name }}"
+  register: mcg_sized_backing_store
+  until: >
+    mcg_sized_backing_store.resources | length > 0
+    and mcg_sized_backing_store.resources[0].status.phase | default('') == 'Ready'
+  retries: 30
+  delay: 20
+
+# Name isn't hardcoded (ocs-operator generates it, not this role) — find whichever
+# BucketClass currently places data on the undersized default BackingStore rather
+# than guessing noobaa-default-bucket-class.
+- name: Find the BucketClass using the default BackingStore
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: noobaa.io/v1alpha1
+    kind: BucketClass
+    namespace: openshift-storage
+  register: mcg_bucket_classes
+  until: >
+    mcg_bucket_classes.resources
+    | selectattr('spec.placementPolicy.tiers', 'defined')
+    | selectattr('spec.placementPolicy.tiers.0.backingStores', 'defined')
+    | selectattr('spec.placementPolicy.tiers.0.backingStores', 'contains', 'noobaa-default-backing-store')
+    | list | length > 0
+  retries: 30
+  delay: 10
+
+# JSON merge patch (merge_type: merge) replaces the backingStores list wholesale —
+# repointing it at the sized store (not appending) is what triggers NooBaa's own
+# background data-evacuation off the old 50Gi store. The old BackingStore/PVC is
+# deliberately left in place rather than auto-deleted here: NooBaa doesn't expose a
+# confirmed "evacuation complete" status condition to safely gate an automated delete
+# on — see README "Known gaps".
+- name: Repoint the default BucketClass at the sized BackingStore
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: noobaa.io/v1alpha1
+    kind: BucketClass
+    namespace: openshift-storage
+    name: "{{ (mcg_bucket_classes.resources
+        | selectattr('spec.placementPolicy.tiers', 'defined')
+        | selectattr('spec.placementPolicy.tiers.0.backingStores', 'defined')
+        | selectattr('spec.placementPolicy.tiers.0.backingStores', 'contains', 'noobaa-default-backing-store')
+        | first).metadata.name }}"
+    definition:
+      spec:
+        placementPolicy:
+          tiers:
+            - backingStores:
+                - "{{ mcg_sized_backing_store_name }}"
+    merge_type: merge
 
 - name: Read the auto-generated NooBaa admin credentials
   kubernetes.core.k8s_info:

@@ -20,7 +20,9 @@ default.
   created per list entry.
 - Set `enabled: false` on a group to skip it entirely without deleting it — used
   below for rules whose metric names haven't been confirmed against a live cluster.
-  **Don't enable `storage-lvms`/`storage-noobaa` without reading "Known gaps" first.**
+  `storage-lvms`/`storage-noobaa` are now `enabled: true` (metric names confirmed
+  live) but still use placeholder thresholds — see "Known gaps" before treating
+  either as production-tuned.
 - Alert annotations use Prometheus/Alertmanager's own Go-template syntax
   (`{{ $labels.foo }}`), which collides with Ansible/Jinja's `{{ }}` delimiters.
   Escape any literal `{{ }}` you add as `{{ '{{' }} $labels.foo {{ '}}' }}` — see the
@@ -56,38 +58,54 @@ applies the rest as `PrometheusRule` CRs (`templates/prometheusrule.yaml.j2`) na
   appropriate threshold (15% free, 10m) than OCP's generic multi-day
   `predict_linear`-based default — there's no second node to fail workloads over to
   here, so an earlier warning is worth more.
+- **`storage-lvms`/`storage-noobaa`** (enabled, metric names confirmed live
+  2026-12-01): two-tier (warning/critical) recommended defaults, matching the
+  `storage` group's single-node-appropriate philosophy. Thresholds are still generic
+  placeholders — see "Known gaps" below before treating either as tuned to this
+  customer's real capacity/growth.
+
+## Why percent-used, not percent-free
+
+The original design compared an "available" metric against a "capacity" metric
+(`available / capacity < threshold`). Once live metric names were confirmed, neither
+component actually exposes a ready-made "available" number the way that assumed:
+
+- LVMS/TopoLVM's `topolvm_volumegroup_available_bytes`/`size_bytes` (the original
+  guess) do exist, but track the **LVM volume group** level — the thin pool claims
+  its full `sizePercent` share of the VG at creation time, so this pair stays
+  roughly flat over the cluster's life and won't reflect real day-to-day growth.
+  `topolvm_thinpool_data_percent` tracks the thin pool's actual data fill instead,
+  already expressed as 0-100 — no ratio calculation needed, and it's the metric that
+  actually moves as PVCs are written to.
+- NooBaa doesn't expose a free-bytes metric at all — confirmed live, the full
+  `NooBaa_*` metric list has `NooBaa_system_capacity`/`NooBaa_total_usage` (capacity
+  and usage), not capacity and available. So this group computes percent-used itself
+  (`(usage / capacity) * 100 > threshold`) rather than reading a pre-computed ratio.
+
+Both groups now compare a percent-**used** metric against a percent-**used**
+threshold (fires when usage exceeds `storage_*_warning_threshold_pct`) — not
+percent-free, despite the similar var names from before this was confirmed live.
 
 ## Known gaps / verify against a live cluster
 
-**`storage-lvms`/`storage-noobaa`** (both ship `enabled: false`) are two-tier
-(warning/critical) recommended defaults, matching the `storage` group's
-single-node-appropriate philosophy — but every metric name and threshold they use is
-a placeholder var, not yet confirmed against a live cluster or this customer's real
-capacity/growth numbers. Enabling either with a wrong metric name doesn't error at
-apply time — Prometheus just never fires it, which is worse than an error (false
-confidence that "no alerts" means "storage is fine"). **Don't enable either group
-until all of the following are confirmed:**
+- `storage_lvms_warning_threshold_pct` / `_critical_threshold_pct` (default `80`/`90`,
+  percent **used**) and `storage_noobaa_warning_threshold_pct` / `_critical_threshold_pct`
+  (same defaults): generic placeholders, not sized against this customer's actual
+  RAID5/`vg1` capacity or real growth rate (LokiStack retention + OADP's backup
+  cadence are the two biggest NooBaa consumers — see
+  `configure_lokistack`/`configure_oadp_backup` — and now CNPG-managed Postgres, if
+  deployed, is a third, independent consumer of the same physical `vg1` pool — see
+  `configure_oadp_backup`'s "CNPG-managed Postgres"). A percentage threshold means
+  something very different at 50GB free vs. 5GB free.
+- `storage_noobaa_usage_metric` (`NooBaa_total_usage`): confirmed to exist, but not
+  yet confirmed to be scoped specifically to this repo's one pv-pool backing store
+  rather than some broader NooBaa-wide aggregate. Worth checking the metric's labels
+  (`promtool`/a direct query) against what `configure_mcg` actually provisions
+  before fully trusting it.
 
-- `storage_lvms_available_metric` / `storage_lvms_capacity_metric` (default
-  `topolvm_volumegroup_available_bytes` / `topolvm_volumegroup_size_bytes`): assumes
-  LVMS (built on TopoLVM) exposes these per volume group/device class, scraped by a
-  `ServiceMonitor` the LVMS operator sets up itself. Neither the metric names nor
-  whether that `ServiceMonitor` exists out of the box have been confirmed. Check via
-  `oc exec` into a Prometheus pod or the OCP console's Observe > Metrics page, and
-  confirm the result matches `vg1` (this repo's default volume group,
-  `lvms_vg_name`).
-- `storage_noobaa_available_metric` / `storage_noobaa_capacity_metric` (default
-  `NooBaa_free_capacity_bytes` / `NooBaa_total_capacity_bytes`): same situation,
-  guessed from NooBaa's general metric-naming convention, not confirmed against a
-  live cluster at all.
-- `storage_lvms_warning_threshold_pct` / `_critical_threshold_pct` and
-  `storage_noobaa_warning_threshold_pct` / `_critical_threshold_pct` (all default
-  `20`/`10`, mirroring the `storage` group's own warning/critical split): these are
-  generic placeholders, not sized against this customer's actual RAID5/`vg1`
-  capacity or real growth rate (LokiStack retention + OADP's backup cadence are the
-  two biggest NooBaa consumers — see `configure_lokistack`/`configure_oadp_backup`).
-  A percentage threshold means something very different at 50GB free vs. 5GB free.
-
-All six vars are overridable from `staging/inventory/inventory.yaml` without
-touching this role's templates — once confirmed, update the vars there and flip both
-groups' `enabled: true`.
+Enabling either group with a wrong metric name doesn't error at apply time —
+Prometheus just never fires it, which is worse than an error (false confidence that
+"no alerts" means "storage is fine"). Both groups are enabled now specifically so the
+customer can verify they actually fire as expected against the live cluster —
+treat the 80%/90% thresholds as provisional until real capacity/growth numbers are
+confirmed and overridden in `staging/inventory/inventory.yaml`.

@@ -19,3 +19,11 @@ mcg_backing_store_memory_request: 1Gi
 mcg_backing_store_memory_limit: 2Gi
 mcg_backing_store_cpu_request: 200m
 mcg_backing_store_cpu_limit: "1"
+
+# ocs-operator's auto-created default BackingStore (noobaa-default-backing-store)
+# hardcodes its pv-pool PVC at 50Gi, with no StorageCluster field to override it — see
+# README "Backing-store sizing". This role creates a second, correctly-sized
+# BackingStore instead and repoints the default BucketClass at it, triggering NooBaa's
+# own data-evacuation off the old 50Gi store. Name is this role's own, not
+# ocs-operator-generated, so it's safe to set directly.
+mcg_sized_backing_store_name: "mcg-sized-backing-store"
