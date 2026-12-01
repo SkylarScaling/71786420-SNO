@@ -77,6 +77,19 @@ this is a scheduled/manual job, not a continuously-running CR, the same way
 `bastion/playbooks/mirror-refresh.yaml` is a separate
 on-demand refresh rather than part of `provision-sno.yaml`.
 
+## Restoring after total node loss
+
+Exporting data off the node only matters if it can actually come back. After total
+node loss (RAID5 failure beyond single-disk, chassis replacement, etc.), the
+re-provisioned cluster's NooBaa/Velero `Backup` CRs are gone along with the old
+node — `bastion/playbooks/trigger-restore.yaml` has nothing to restore from until the
+exported data is pulled back in. `bastion/playbooks/restore-from-export.yaml` (plus,
+for `network`/`both`, `staging/playbooks/retrieve-backup.yaml` first) reverses each
+egress path above and uploads the data back into the re-provisioned cluster's NooBaa,
+making it visible to Velero again. See `roles/common/import_backup_to_noobaa`'s
+README for what happens after the upload, and `roles/ocp/configure_oadp_backup`'s
+README for why CNPG-managed Postgres data isn't part of this path.
+
 ## Per-environment target variables
 
 Neither target has to be S3-compatible. `backup_internal_target_type`/

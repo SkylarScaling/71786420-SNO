@@ -1,0 +1,19 @@
+---
+# Reverse of push_backup_to_external_target — same target vars, duplicated rather
+# than shared (role defaults aren't shared across roles).
+backup_restore_staging_workspace: /opt/backup-restore-staged
+bin_dir: "~/.local/bin"
+rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
+
+backup_external_target_type: s3
+
+backup_external_target_host: ""
+backup_external_target_share: ""
+backup_external_target_user: ""
+backup_external_target_password: ""
+backup_external_target_domain: ""
+
+backup_external_target_port: 22
+backup_external_target_ssh_key_file: ""
+
+backup_external_target_path: ""

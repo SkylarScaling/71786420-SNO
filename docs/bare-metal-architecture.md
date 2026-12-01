@@ -431,6 +431,17 @@ credential chain that eventually reaches the public internet, which the
 fully-disconnected design above deliberately avoids. See that role's README for the
 SSH-key trust-boundary tradeoff this introduces and how to restrict it.
 
+**Restoring after total node loss**: exporting data off the node only matters if it
+can come back. After total node loss, the re-provisioned cluster's NooBaa/Velero
+`Backup` CRs are gone too — `bastion/playbooks/trigger-restore.yaml` has nothing to
+restore from until the exported data is pulled back in. `bastion/playbooks/
+restore-from-export.yaml` (plus, for `network`/`both`,
+`staging/playbooks/retrieve-backup.yaml` first) reverses each egress path above,
+pulling the data back and uploading it into the re-provisioned cluster's NooBaa so
+Velero can see it again — see `configure_mcg_backup_export`'s README for the full
+restore-path writeup. `media` mode has no automatable pull half here either, same as
+export: physically copy the data from removable media back onto the bastion first.
+
 **Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
 just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
 writes Velero backups to, including stateful-workload PV data captured via kopia.

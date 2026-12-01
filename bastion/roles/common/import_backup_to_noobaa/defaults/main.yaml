@@ -1,0 +1,16 @@
+---
+# Same default path export_backup_from_noobaa stages data into/from (role defaults
+# aren't shared across roles, so duplicated rather than centralized).
+backup_restore_workspace: "{{ backup_export_workspace | default('/opt/backup-export') }}"
+
+# Which bucket(s) to restore, and under what name in the freshly re-provisioned
+# cluster's NooBaa. Defaults to backup_export_buckets (the same list exported) —
+# override if restoring into a differently-named bucket.
+backup_restore_buckets: "{{ backup_export_buckets | default([]) }}"
+
+bin_dir: "~/.local/bin"
+
+# How long to wait for Velero's BackupStorageLocation to sync the restored backup
+# metadata into visible Backup CRs after the upload completes.
+backup_restore_sync_retries: 12
+backup_restore_sync_delay: 15

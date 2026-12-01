@@ -1,0 +1,90 @@
+---
+# Runs on staging (hosts: localhost), after pull_backup_from_external_target. The
+# reverse of package_staging_bundle: packages the retrieved backup data for the trip
+# back to the bastion, so import_backup_to_noobaa can upload it into a freshly
+# re-provisioned cluster's NooBaa instance.
+#
+# package_staging_bundle archives backup_export_workspace itself (not its contents),
+# so what actually lands on the external target is nested one level deep under that
+# directory's basename (e.g. backup-export/<bucket>/...), not the bucket data
+# directly at the target's root. Rather than guessing that basename here, find the
+# single top-level directory pull_backup_from_external_target just pulled down and
+# archive its *contents* (trailing slash), so the bundle this role produces is flat
+# — bucket data directly at the bundle's root, matching what
+# unpack_bastion_restore_bundle/import_backup_to_noobaa expect.
+- name: Find the single top-level directory pulled from the external target
+  find:
+    paths: "{{ backup_restore_staging_workspace }}"
+    file_type: directory
+    depth: 1
+  register: _backup_restore_staging_top_level
+
+- name: Fail fast if the retrieved data isn't shaped as expected
+  fail:
+    msg: >
+      Expected exactly one top-level directory under {{ backup_restore_staging_workspace }}
+      (mirroring export_backup_from_noobaa's workspace basename), found
+      {{ _backup_restore_staging_top_level.files | length }}. Check that
+      pull_backup_from_external_target actually retrieved data from the configured
+      external target before packaging.
+  when: _backup_restore_staging_top_level.files | length != 1
+
+- name: Ensure the bundle export directory exists
+  file:
+    path: "{{ bastion_restore_bundle_export_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Archive the retrieved backup data into one tar.gz
+  archive:
+    path: "{{ _backup_restore_staging_top_level.files[0].path }}/"
+    dest: "{{ bastion_restore_bundle_export_dir }}/{{ bastion_restore_bundle_name }}"
+    format: gz
+
+- name: Report the media-transfer next step
+  debug:
+    msg: >
+      Restore bundle packaged to
+      {{ bastion_restore_bundle_export_dir }}/{{ bastion_restore_bundle_name }}. Copy
+      it to removable media, carry it to the bastion, and extract it where
+      unpack_bastion_restore_bundle expects it, then run
+      bastion/playbooks/restore-from-export.yaml there.
+  when: bastion_transfer_method == 'media'
+
+- name: Stage the SSH private key here for the rsync push to the bastion
+  copy:
+    src: "{{ bastion_transfer_ssh_key }}"
+    dest: "/tmp/.bastion_restore_bundle_transfer_key"
+    mode: '0600'
+    remote_src: true
+  when: bastion_transfer_method == 'rsync'
+
+- name: Fail fast if rsync transfer was requested without a target host
+  fail:
+    msg: "bastion_transfer_method is 'rsync' but bastion_transfer_host is unset."
+  when:
+    - bastion_transfer_method == 'rsync'
+    - not bastion_transfer_host
+
+- name: Rsync the restore bundle to the bastion
+  command: >
+    rsync -a
+    --rsh="ssh -i /tmp/.bastion_restore_bundle_transfer_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+    {{ bastion_restore_bundle_export_dir }}/{{ bastion_restore_bundle_name }}
+    {{ bastion_transfer_user }}@{{ bastion_transfer_host }}:{{ bastion_transfer_dest_dir }}/
+  when: bastion_transfer_method == 'rsync'
+
+- name: Remove the staged relay key
+  file:
+    path: "/tmp/.bastion_restore_bundle_transfer_key"
+    state: absent
+  when: bastion_transfer_method == 'rsync'
+
+- name: Report the rsync-transfer next step
+  debug:
+    msg: >
+      Restore bundle pushed to {{ bastion_transfer_user }}@{{ bastion_transfer_host }}:
+      {{ bastion_transfer_dest_dir }}/{{ bastion_restore_bundle_name }}. Extract it
+      where unpack_bastion_restore_bundle expects it, then run
+      bastion/playbooks/restore-from-export.yaml.
+  when: bastion_transfer_method == 'rsync'

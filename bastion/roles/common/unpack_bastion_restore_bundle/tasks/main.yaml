@@ -1,0 +1,29 @@
+---
+# Runs on the bastion (hosts: localhost), the bastion-side counterpart of staging's
+# package_bastion_restore_bundle — extracts the tar.gz staging produced after
+# pulling data back from the external target, so import_backup_to_noobaa has
+# something to upload into the freshly re-provisioned cluster's NooBaa instance.
+- name: Fail fast if the expected restore bundle isn't present
+  stat:
+    path: "{{ bastion_restore_bundle_path }}"
+  register: _bastion_restore_bundle_stat
+
+- name: Fail with guidance if the bundle hasn't arrived yet
+  fail:
+    msg: >
+      {{ bastion_restore_bundle_path }} not found. Physically copy (or rsync) the
+      staging-produced sno-bastion-restore-bundle-*.tar.gz here first — see
+      package_bastion_restore_bundle's README on the staging side.
+  when: not _bastion_restore_bundle_stat.stat.exists
+
+- name: Ensure the restore workspace exists
+  file:
+    path: "{{ backup_restore_workspace }}"
+    state: directory
+    mode: '0700'
+
+- name: Extract the restore bundle
+  unarchive:
+    src: "{{ bastion_restore_bundle_path }}"
+    dest: "{{ backup_restore_workspace }}"
+    remote_src: true

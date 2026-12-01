@@ -1,0 +1,47 @@
+---
+# Reverse of push_backup_to_internal_target: pulls data back FROM the customer's
+# on-prem backup target INTO the bastion workspace, for restoring into a freshly
+# re-provisioned cluster's NooBaa instance after total node loss. Runs on the bastion
+# itself — same private network as the target, no internet route needed. Only runs
+# when backup_egress_mode is 'internal' (gated in
+# bastion/playbooks/restore-from-export.yaml, not in this role itself).
+- name: Ensure bin_dir exists
+  file:
+    path: "{{ bin_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Ensure the restore workspace exists
+  file:
+    path: "{{ backup_restore_workspace }}"
+    state: directory
+    mode: '0700'
+
+- name: Obscure the SMB/SFTP password, if one was given
+  command: "{{ bin_dir }}/rclone obscure {{ backup_internal_target_password }}"
+  register: _backup_internal_obscured_password
+  no_log: true
+  when:
+    - backup_internal_target_type in ['smb', 'sftp']
+    - backup_internal_target_password | length > 0
+
+# Same per-type rclone remote-spec shapes push_backup_to_internal_target uses.
+- name: Resolve the rclone source for the configured target type
+  set_fact:
+    _backup_internal_target_src: >-
+      {{
+        {
+          's3': ':s3,provider=Other,env_auth=false,access_key_id=' ~ backup_internal_target_access_key ~ ',secret_access_key=' ~ backup_internal_target_secret_key ~ ",endpoint='" ~ backup_internal_target_endpoint ~ "':" ~ backup_internal_target_bucket,
+          'smb': ':smb,host=' ~ backup_internal_target_host ~ ',user=' ~ backup_internal_target_user ~ ',pass=' ~ (_backup_internal_obscured_password.stdout | default('')) ~ (',domain=' ~ backup_internal_target_domain if backup_internal_target_domain | length > 0 else '') ~ ':' ~ backup_internal_target_share,
+          'sftp': ':sftp,host=' ~ backup_internal_target_host ~ ',user=' ~ backup_internal_target_user ~ ',port=' ~ backup_internal_target_port ~ (',key_file=' ~ backup_internal_target_ssh_key_file if backup_internal_target_ssh_key_file | length > 0 else ',pass=' ~ (_backup_internal_obscured_password.stdout | default(''))) ~ ':' ~ backup_internal_target_path,
+          'local': backup_internal_target_path,
+        }[backup_internal_target_type]
+      }}
+  no_log: true
+
+- name: Pull the backup data back from the internal on-prem backup target
+  no_log: true
+  command: >
+    {{ bin_dir }}/rclone sync
+    "{{ _backup_internal_target_src }}"
+    "{{ backup_restore_workspace }}"
