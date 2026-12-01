@@ -26,9 +26,33 @@ default (see "Backup scope" below).
 
 ## Full Details:
 
-`nodeAgent.uploaderType: kopia` enables the CSI data-mover path (application-consistent
-volume snapshots shipped to the `backupLocations` target), useful for active
-database/workload instances — not just etcd/API object backups.
+## Volume backup mechanism: kopia filesystem backup, not CSI snapshots
+
+`nodeAgent.uploaderType: kopia` (on the `DataProtectionApplication`) plus
+`defaultVolumesToFsBackup: true` (on every `Schedule`) means every pod volume is
+backed up by Velero's `nodeAgent` DaemonSet walking the live filesystem and uploading
+it via kopia — useful for active database/workload instances, not just etcd/API
+object backups, and it works without any cloud-provider or CSI snapshot support.
+
+This role deliberately does **not** set `snapshotVolumes: true` on either `Schedule`
+(confirmed 2026-12-01: an earlier version did, but it was a no-op) — Velero's `csi`
+plugin is enabled on the `DataProtectionApplication`, but nothing here creates a
+`VolumeSnapshotClass` labeled `velero.io/csi-volumesnapshot-class: "true"`, and no
+`snapshotLocations` are configured. Without either, there's no actual CSI snapshot
+target for `snapshotVolumes` to use, so setting it `true` doesn't do anything —
+`defaultVolumesToFsBackup`/kopia is the only volume-backup path actually active here.
+
+**Future enhancement, not yet built**: TopoLVM's CSI driver backs its volumes with
+LVM thin-pool snapshots, which are near-instant and copy-on-write — likely
+meaningfully cheaper/faster than a full kopia file-level walk for large PVs, but this
+needs verifying against a live cluster (TopoLVM's `CreateSnapshot` support, and
+whether `snapshot-controller`/the CSI snapshotter sidecar are actually deployed by
+`lvms-operator`). Wiring this in would mean adding a `VolumeSnapshotClass` for
+`topolvm.io` labeled for Velero and a `snapshotLocations` entry on the
+`DataProtectionApplication`, then deciding how the CSI-snapshot and kopia-FS-backup
+paths should coexist for namespaces with a mix of small and large volumes — don't
+just flip `snapshotVolumes: true` back on without that design work, it would silently
+no-op again.
 
 ## Backend: in-cluster NooBaa
 

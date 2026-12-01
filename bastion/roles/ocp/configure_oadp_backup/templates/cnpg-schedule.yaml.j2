@@ -14,7 +14,9 @@ spec:
     # CNPG's own Barman Cloud backup owns the Postgres PV data (WAL archiving/PITR) —
     # this Schedule backs up everything else in the namespace (Secrets, ConfigMaps,
     # the CNPG Cluster CR itself) for faster redeploy, not PITR. See README "CNPG-
-    # managed Postgres".
-    snapshotVolumes: false
+    # managed Postgres". snapshotVolumes is omitted (not set false) for the same
+    # reason schedule.yaml.j2 omits it — no CSI snapshot target is configured
+    # anywhere in this role, so the field would be a no-op either way; explicitly
+    # false here would wrongly suggest it's otherwise in play.
     defaultVolumesToFsBackup: false
     ttl: {{ oadp_backup_ttl }}

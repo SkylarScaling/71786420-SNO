@@ -21,6 +21,10 @@ spec:
 {% endfor %}
     includeClusterResources: false
 {% endif %}
-    snapshotVolumes: true
+    # No VolumeSnapshotClass/snapshotLocations are configured anywhere in this role,
+    # so there's no native CSI snapshot target — snapshotVolumes is deliberately
+    # omitted rather than set true, since it would be a no-op. All volume backup
+    # actually goes through the nodeAgent/kopia path below. See README "Volume backup
+    # mechanism" for the CSI-native-snapshot enhancement this could move to later.
     defaultVolumesToFsBackup: true
     ttl: {{ oadp_backup_ttl }}
