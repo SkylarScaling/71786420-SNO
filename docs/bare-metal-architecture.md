@@ -274,7 +274,7 @@ facts for every other role that needs an S3 bucket (Loki, Tempo, the backup expo
 relay, and the application itself via its connectors).
 
 **Storage classes**: `configure_lvms` creates two — `vg1` (LVMS's own, `Delete`
-reclaim, immutable) used by Redis, LokiStack, TempoStack, and MCG's own backing PVC;
+reclaim, immutable) used by LokiStack, TempoStack, and MCG's own backing PVC;
 and `vg1-retain` (a plain `StorageClass` pointed at the same underlying `vg1` device
 class via topolvm's `topolvm.io/device-class` parameter, `Retain` reclaim), defaulted
 to by `bastion/roles/ocp/configure_mcg`'s backing PVC — that PV-pool backs every S3
@@ -287,13 +287,12 @@ See `configure_lvms`'s README.
 - **Application HTTP(S) ingress**: the default OCP Ingress Controller. SNO's single
   node IP serves this role directly — there is no API/Ingress VIP anywhere in this
   repo.
-- **Non-HTTP TCP middleware** (Redis): `bastion/roles/ocp/configure_metallb`
-  provisions an `IPAddressPool` (`metallb_address_pool`, a customer-provided
-  range/CIDR) + `L2Advertisement`, consumed by `configure_redis`'s optional `type:
-  LoadBalancer` Service (`redis_expose_external`, default `false`/ClusterIP) — the
-  only `LoadBalancer` Service this repo itself creates. The application team's own
-  stack (RabbitMQ/Postgres/Keycloak) is free to create its own `LoadBalancer`
-  Services against the same pool if needed, outside this repo's control.
+- **Non-HTTP TCP middleware**: `bastion/roles/ocp/configure_metallb` provisions an
+  `IPAddressPool` (`metallb_address_pool`, a customer-provided range/CIDR) +
+  `L2Advertisement` — this repo doesn't create any `LoadBalancer` Service itself. The
+  application team's own stack (RabbitMQ/Postgres/Keycloak/Redis) is free to create
+  its own `LoadBalancer` Services against the same pool if needed, outside this
+  repo's control.
 - **NIC bonding / switch topology**: `bastion/roles/baremetal/baremetal_generate_agent_iso`
   selects via `sno_network_topology` — `single_switch` (default): one NIC per
   function, no bonding, matching the production default topology. `dual_switch`
@@ -318,17 +317,11 @@ See `configure_lvms`'s README.
 
 ## 7. Day 2 application platform
 
-RabbitMQ, Postgres, and Keycloak (and their operators) are deployed and managed by
-the application team's own stack — out of scope for this repo, which only provisions
-the platform (storage, networking, backup, observability, alerting) they run on top
-of. This repo mirrors none of their operators and creates none of their CRs.
-
-| Component | Role | Notes |
-|---|---|---|
-| Cache | `bastion/roles/ocp/configure_redis` | Plain StatefulSet, **no operator** (Redis Enterprise needs separate licensing beyond the Platform Plus entitlement; a community operator wasn't judged necessary) — matches "no current HA needs" and the customer's cost/simplicity priority. |
-
-Defaults to an LVMS-backed PVC and single replica (no HA requirement stated by the
-customer).
+RabbitMQ, Postgres, Keycloak, and Redis (and their operators, where applicable) are
+all deployed and managed by the application team's own stack — out of scope for this
+repo, which only provisions the platform (storage, networking, backup, observability,
+alerting) they run on top of. This repo mirrors none of their operators and creates
+none of their CRs.
 
 ## 8. Backup, DR & external export
 
@@ -526,8 +519,7 @@ to the implementing automation, so gaps are visible rather than assumed covered.
 | Single/dual switch topology, opt-in NIC bonding on the SNO node | `sno_network_topology` in `baremetal_generate_agent_iso` | Built; unverified against real dual-NIC hardware |
 | Customer DNS/NTP | `dns_server`/`ntp_server` inventory vars | Built; DNS record list documented in §9, not automated against the customer's Windows DNS |
 | MetalLB VIP range | `configure_metallb` | Built; for non-HTTP TCP middleware only, not app ingress — confirm this matches customer intent for the range they provided |
-| Redis | `configure_redis` | Built |
-| RabbitMQ, Postgres, Keycloak | — | Out of scope for this repo — deployed and managed by the application team's own stack, see §7 |
+| RabbitMQ, Postgres, Keycloak, Redis | — | Out of scope for this repo — deployed and managed by the application team's own stack, see §7 |
 | Single node, single bastion, single switch | Two-host disconnected topology, §2 | Already-existing design |
 
 ## 13. Open items before first production run

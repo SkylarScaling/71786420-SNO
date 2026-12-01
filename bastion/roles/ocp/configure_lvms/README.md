@@ -45,6 +45,7 @@ device-class` field — so it shares `vg1`'s actual storage, just with different
 reclaim semantics. `roles/ocp/configure_mcg` defaults its backing PVC to this class
 instead of `vg1`, since that PV-pool backs every S3 bucket in the cluster — including
 OADP's own backups — and has no separate durable copy elsewhere. Every other
-block-storage consumer (Redis, LokiStack, TempoStack) keeps using plain `vg1` — their
-data is ephemeral/re-creatable or itself object-storage-backed, so Delete reclaim is
-appropriate and avoids leaking orphaned volumes.
+block-storage consumer this repo creates (LokiStack, TempoStack) keeps using plain
+`vg1` — their data is ephemeral/re-creatable or itself object-storage-backed, so
+Delete reclaim is appropriate and avoids leaking orphaned volumes. The application
+team's own stack (including Redis) is free to use either class for its own PVCs.

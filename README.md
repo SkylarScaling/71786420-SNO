@@ -17,8 +17,8 @@ trees for that reason:
   tar.gz has been physically copied there (the default) or rsynced over (opt-in —
   see `staging/roles/common/package_bastion_bundle`'s README). Installs the mirror
   registry, generates and boots the agent-based install ISO, and configures every
-  Day 2 feature (storage, logging, tracing, alerting, backup/DR, middleware) against
-  the live cluster.
+  Day 2 feature (storage, logging, tracing, alerting, backup/DR) against the live
+  cluster.
 
 See `docs/architectural-decisions.md` #2 for the full disconnected-mirroring
 rationale.
@@ -75,20 +75,19 @@ bastion/
     unpack-bastion-rpms.yaml    # unpack_bastion_rpms_bundle, standalone
     destroy-sno.yaml
     configure-storage.yaml / configure-metallb.yaml / configure-logging.yaml /
-    configure-tracing.yaml / configure-alerting.yaml / configure-backup-dr.yaml /
-    configure-middleware.yaml
+    configure-tracing.yaml / configure-alerting.yaml / configure-backup-dr.yaml
     mirror-refresh.yaml         # standalone content refresh + on-cluster app Quay
     export-backup.yaml          # periodic/on-demand app-S3-data egress out of the bastion
     restore-from-export.yaml    # reverse of export-backup.yaml, for restore after total node loss
     trigger-backup.yaml         # force an ad-hoc Velero backup now, instead of waiting for the daily Schedule
     trigger-restore.yaml        # restore from a named Velero backup (DR rehearsal or real recovery)
     upgrade-sno.yaml / simulate-node-failure.yaml
-    full-bastion-setup.yaml     # provision + storage + MetalLB + logging + tracing + alerting + backup + Day 2 middleware
+    full-bastion-setup.yaml     # provision + storage + MetalLB + logging + tracing + alerting + backup
     group_vars/all.yaml         # placeholder — overwritten by unpack_bastion_bundle from staging's resolved config
   roles/
     common/    # bundle unpack/package (main + separate RPMs bundle), mirror registry install, install-config rendering, kubeconfig wait, bastion services, backup export/restore, cluster health check
     baremetal/ # bastion prep, agent ISO generation, BMC boot
-    ocp/       # Day 2 features: mirror CatalogSources, LVMS/MCG, OADP, logging, tracing, alerting, custom alert rules, storage dashboard, MetalLB, middleware, upgrades, Quay
+    ocp/       # Day 2 features: mirror CatalogSources, LVMS/MCG, OADP, logging, tracing, alerting, custom alert rules, storage dashboard, MetalLB, upgrades, Quay
 docs/          # architecture reference (provider-agnostic, customer-facing)
 ```
 
@@ -131,7 +130,6 @@ docs/          # architecture reference (provider-agnostic, customer-facing)
    ansible-playbook configure-tracing.yaml    -i ../inventory/inventory.yaml
    ansible-playbook configure-alerting.yaml   -i ../inventory/inventory.yaml
    ansible-playbook configure-backup-dr.yaml  -i ../inventory/inventory.yaml
-   ansible-playbook configure-middleware.yaml -i ../inventory/inventory.yaml
    ```
 
 4. Tear down (destructive — see the role's own guard):
