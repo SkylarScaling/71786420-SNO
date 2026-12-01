@@ -273,12 +273,17 @@ this is a true single-node deployment and will not scale out.
 facts for every other role that needs an S3 bucket (Loki, Tempo, the backup export
 relay, and the application itself via its connectors).
 
-**Storage classes**: `configure_lvms` creates two — `vg1` (LVMS's own, `Delete`
-reclaim, immutable) used by LokiStack, TempoStack, and MCG's own backing PVC;
-and `vg1-retain` (a plain `StorageClass` pointed at the same underlying `vg1` device
-class via topolvm's `topolvm.io/device-class` parameter, `Retain` reclaim), defaulted
-to by `bastion/roles/ocp/configure_mcg`'s backing PVC — that PV-pool backs every S3
-bucket in the cluster (including OADP's own backups) and has no separate durable copy
+**Storage classes**: `configure_lvms` creates two. `vg1` (LVMS's own, cluster-default,
+`Delete` reclaim, immutable) is used by every infra component this repo itself
+provisions today — LokiStack, TempoStack — and is also the class intended for the
+application team's own non-stateful/re-creatable workloads. `vg1-retain` (a plain
+`StorageClass` pointed at the same underlying `vg1` device class via topolvm's
+`topolvm.io/device-class` parameter, `Retain` reclaim, not cluster-default) is
+reserved for the application team's own stateful data they don't want to lose on
+accidental deletion (their own Postgres/CNPG storage, etc.) — confirmed with the
+customer 2026-12-01. The one exception on this repo's own side: `configure_mcg`
+defaults its backing PVC to `vg1-retain`, since that PV-pool backs every S3 bucket in
+the cluster (including OADP's own backups) and has no separate durable copy
 elsewhere, so Retain closes the gap between `configure_oadp_backup`'s backup windows.
 See `configure_lvms`'s README.
 
