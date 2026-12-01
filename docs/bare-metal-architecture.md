@@ -330,6 +330,10 @@ none of their CRs.
 
 ## 8. Backup, DR & external export
 
+See [`backup-and-recovery.md`](backup-and-recovery.md) for the operational runbook
+(concrete commands for routine backup, export, restore, and total-node-loss
+recovery) — this section covers the design, not the step-by-step.
+
 Two independent concerns:
 
 1. **In-cluster backup/restore**: `bastion/roles/ocp/configure_oadp_backup` (OADP) targets

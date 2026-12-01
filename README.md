@@ -35,6 +35,9 @@ memory of what was built) as the source of truth for what this repo currently do
 narrower *why* behind specific carried-forward design patterns (disconnected content
 mirroring, OADP backup/DR storage isolation).
 
+[`docs/backup-and-recovery.md`](docs/backup-and-recovery.md) is the operational
+runbook for backup, export, and restore — concrete commands, not design rationale.
+
 ## Status
 
 Implemented using the Agent-Based Installer pattern against the target production
