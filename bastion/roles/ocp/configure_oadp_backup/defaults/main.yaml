@@ -33,6 +33,21 @@ oadp_backup_scope: stateful
 # instead (roles/common/export_backup_from_noobaa), not by this role.
 oadp_backup_stateful_namespaces: []
 
+# Namespaces where the application team runs CloudNativePG (CNPG)-managed Postgres.
+# This repo doesn't deploy CNPG itself (see CLAUDE.md), but CNPG's own Barman Cloud
+# backup already owns that Postgres data path with WAL archiving/PITR — a second,
+# uncoordinated Velero/kopia snapshot of the same live PGDATA volume is both
+# redundant and less safe (no guarantee of application consistency). So namespaces
+# listed here get their own Schedule (cnpg-schedule.yaml.j2) that backs up
+# everything EXCEPT PV data (defaultVolumesToFsBackup/snapshotVolumes: false) —
+# Secrets/ConfigMaps/the CNPG Cluster CR itself, for faster redeploy, not PITR.
+# See README "CNPG-managed Postgres" for the ask this implies of the app team
+# (point CNPG's Barman target at NooBaa, hand us the bucket name to export). Also
+# fine to list a namespace in oadp_backup_stateful_namespaces by mistake — the
+# regular stateful Schedule excludes anything listed here too (schedule.yaml.j2),
+# so the two lists can't double-backup the same PV.
+oadp_backup_cnpg_namespaces: []
+
 # Only used when oadp_backup_scope: platform.
 oadp_backup_excluded_namespaces:
   # Velero's own namespace: backing it up risks restoring stale Backup/Restore/
