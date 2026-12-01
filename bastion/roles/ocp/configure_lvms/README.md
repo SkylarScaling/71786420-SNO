@@ -11,6 +11,19 @@ ODF vs. LVMS (node-local storage, snapshot handling, portability, disk/node fail
 recovery) is a desk analysis, not something this repo automates; LVMS is the only
 operator actually installed and tested here.
 
+## Platform monitoring needs an explicit opt-in label
+
+**Confirmed live**: LVMS's `lvms-operator-metrics-monitor` `ServiceMonitor` (and
+`configure_mcg`'s `noobaa-mgmt-service-monitor`, same namespace) existing is not
+enough on its own for platform Prometheus to actually scrape them — a live cluster
+showed zero `topolvm_*`/`NooBaa_*` metrics anywhere in platform Prometheus's full
+metric list despite both `ServiceMonitor`s being present. The `openshift-storage`
+namespace was missing the `openshift.io/cluster-monitoring: "true"` label — same
+opt-in platform Prometheus requires for any non-default namespace's `ServiceMonitor`s
+to be picked up, same fix already applied to `configure_grafana`/
+`configure_log_forwarding`'s own namespaces. This role creates the namespace first
+(before `configure_mcg` runs), so the label is set here, not duplicated there.
+
 ## Variables
 
 - `lvms_device_paths`: list of block devices to use (e.g. `['/dev/nvme1n1']`). Leave
