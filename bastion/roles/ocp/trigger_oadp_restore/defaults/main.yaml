@@ -4,7 +4,9 @@
 #   oc get backups -n openshift-adp --kubeconfig <path>
 trigger_oadp_restore_backup_name: ""
 
-trigger_oadp_restore_name: "restore-{{ trigger_oadp_restore_backup_name }}-{{ ansible_date_time.iso8601_basic_short }}"
+# Confirmed live: iso8601_basic_short's uppercase "T" separator isn't valid in a
+# Kubernetes resource name (RFC 1123) — lowercased and swapped for a hyphen.
+trigger_oadp_restore_name: "restore-{{ trigger_oadp_restore_backup_name }}-{{ (ansible_date_time.iso8601_basic_short | lower | regex_replace('t', '-')) }}"
 
 # Restore PV data (kopia-uploaded snapshots), not just Kubernetes object metadata.
 trigger_oadp_restore_restore_pvs: true
