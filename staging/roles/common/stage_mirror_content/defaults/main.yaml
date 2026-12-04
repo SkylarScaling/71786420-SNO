@@ -151,4 +151,6 @@ oc_mirror_additional_images:
   - registry.redhat.io/rhel10/rhel-guest-image:latest
   - registry.access.redhat.com/ubi9/python-312:9.8-1786510252
   # Used by configure_scheduled_backup_export's CronJob to SSH to the bastion.
-  - registry.redhat.io/rhel9/openssh-client:latest
+  # Confirmed live: rhel9/openssh-client doesn't exist in the catalog — support-tools
+  # is the real RHEL9 image that ships an ssh client.
+  - registry.redhat.io/rhel9/support-tools:latest
