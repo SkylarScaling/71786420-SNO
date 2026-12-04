@@ -71,8 +71,12 @@ guessed), and points `image.config.openshift.io/cluster`'s
 **That same ConfigMap also carries the bastion's own bootstrap mirror registry's CA**
 (`roles/common/deploy_mirror_registry`), keyed by `mirror_registry_quay_hostname`
 (port encoded as `..` instead of `:`, since ConfigMap data keys can't contain a
-colon — not yet confirmed against a live cluster, verify pulls from the mirror
-registry still work once this runs live). **Caveat**: `additionalTrustedCA` takes
+colon). **Confirmed live**: Jinja expressions used as ConfigMap data keys directly
+inside a `kubernetes.core.k8s` `definition:` dict are not rendered — they reach the
+API literally, producing invalid-key errors. Fixed by building the two-key dict via a
+`set_fact` (`quay_trusted_ca_data`) first, then passing `data: "{{
+quay_trusted_ca_data }}"` — the keys are Jinja-evaluated on the Ansible side before
+the module ever sees them. **Caveat**: `additionalTrustedCA` takes
 exactly one ConfigMap reference total — this is why both CAs are written into the
 *same* ConfigMap here rather than one patch per CA, which would silently replace
 whichever one isn't in the most recent patch. Confirmed live: an earlier version of

@@ -127,6 +127,27 @@
     src: "~/quay-install/quay-rootCA/rootCA.pem"
   register: quay_mirror_registry_ca
 
+# Confirmed live: Jinja expressions used as ConfigMap data keys directly inside a
+# k8s `definition:` dict are NOT rendered — they're sent to the API literally,
+# producing invalid-key errors. Build the dict via set_fact first instead, where the
+# keys are plain Ansible-side Jinja evaluated before the module ever sees them.
+- name: Build the registry trust CA data mapping
+  set_fact:
+    quay_trusted_ca_data: >-
+      {{
+        {}
+        | combine({
+            (quay_route.resources[0].status.ingress[0].host):
+              (quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'])
+          })
+        | combine({
+            ((mirror_registry_quay_hostname | string) ~ '..' ~ (mirror_registry_quay_port | string)):
+              (quay_mirror_registry_ca['content'] | b64decode)
+          })
+      }}
+
+# Port must be encoded as ".." not ":" — ConfigMap data keys can't contain a colon.
+# Per OCP docs for additionalTrustedCA registry-keyed entries.
 - name: Create a ConfigMap trusting the mirror registry and Quay Ingress CAs for image pulls
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -137,13 +158,7 @@
       metadata:
         name: "{{ cluster_name }}-quay-ingress-ca"
         namespace: openshift-config
-      data:
-        "{{ quay_route.resources[0].status.ingress[0].host }}": "{{ quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'] }}"
-        # Port must be encoded as ".." not ":" — ConfigMap data keys can't contain a
-        # colon. Per OCP docs for additionalTrustedCA registry-keyed entries; not yet
-        # confirmed against a live cluster — verify pulls from the mirror registry
-        # actually succeed once this is live.
-        "{{ mirror_registry_quay_hostname }}..{{ mirror_registry_quay_port }}": "{{ quay_mirror_registry_ca['content'] | b64decode }}"
+      data: "{{ quay_trusted_ca_data }}"
 
 # Image is a CRD-backed aggregated-API type, which doesn't support strategic-merge
 # (confirmed live: 415 Unsupported Media Type) — merge_type must be `merge` (RFC 7386).
