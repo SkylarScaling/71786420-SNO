@@ -1,0 +1,38 @@
+---
+# Automates what bastion/playbooks/export-backup.yaml otherwise requires a human to
+# run on-demand — a CronJob inside the cluster SSHes to the bastion on a schedule and
+# triggers that same playbook. Set false to go back to purely manual exports.
+scheduled_backup_export_enabled: true
+
+# Only 'media' or 'internal' are valid here — both complete entirely on the bastion's
+# own disconnected network. 'network'/'both' need the staging hop (the only host with
+# real internet) and must stay a manual, human-triggered run; see this role's README.
+scheduled_backup_export_egress_mode: media
+
+scheduled_backup_export_namespace: openshift-adp
+scheduled_backup_export_cronjob_name: "{{ cluster_name }}-scheduled-backup-export"
+
+# Offset after oadp_backup_schedule_cron so the Velero backup this exports has
+# finished before the export runs — override if the backup itself takes longer.
+scheduled_backup_export_schedule: "30 3 * * *"
+
+# Absolute path to this repo's bastion/ tree on the bastion host (unpack_bastion_bundle
+# always lands it at {{ bastion_bundle_dir }}/bastion) — single source is
+# staging/inventory/inventory.yaml's bastion_bundle_dir.
+scheduled_backup_export_playbook_dir: "{{ bastion_bundle_dir }}/bastion/playbooks"
+
+# Per-environment, deliberately left empty — set in staging/inventory/inventory.yaml's
+# vars: block, not here (group_vars/all would win over an inventory override).
+scheduled_backup_export_bastion_host: ""
+scheduled_backup_export_bastion_user: ""
+
+# A dedicated keypair, not the ssh_private_key/relay-key pair used for the
+# bastion->staging hop — this one crosses a different trust boundary (a cluster
+# workload authenticating to the bastion host) and is scoped down to just this one
+# capability; see README "Restricting the SSH key" for the recommended forced-command
+# authorized_keys entry.
+scheduled_backup_export_ssh_private_key: "{{ lookup('file', '~/.ssh/scheduled-backup-export_ed25519') }}"
+
+# Mirrored alongside the other install-time binaries — see
+# staging/roles/common/stage_mirror_content's oc_mirror_additional_images.
+scheduled_backup_export_ssh_image: "registry.redhat.io/rhel9/openssh-client:latest"

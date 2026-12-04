@@ -21,6 +21,12 @@ tempo_stack_name: "{{ cluster_name }}-tempo"
 # pattern as configure_lokistack's loki_storage_class.
 tempo_storage_class: "{{ lvms_vg_name | default('vg1') }}"
 
+# Single tenant, gating trace write/read behind RBAC via the TempoStack gateway —
+# see README "Tempo gateway and RBAC". tempo_tenant_id is any fixed UUID, unique
+# per tenant.
+tempo_tenant_name: dev
+tempo_tenant_id: "1610b0c3-c509-4592-a256-a1871353dbfa"
+
 # Master switch consumed by configure_grafana to gate its Tempo datasource — keep
 # this name identical in both roles.
 opentelemetry_tempo_enabled: true

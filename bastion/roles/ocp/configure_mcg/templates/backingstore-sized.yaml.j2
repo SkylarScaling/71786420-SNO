@@ -1,0 +1,13 @@
+apiVersion: noobaa.io/v1alpha1
+kind: BackingStore
+metadata:
+  name: {{ mcg_sized_backing_store_name }}
+  namespace: openshift-storage
+spec:
+  type: pv-pool
+  pvPool:
+    numVolumes: 1
+    storageClass: {{ mcg_backing_storage_class }}
+    resources:
+      requests:
+        storage: {{ mcg_backing_pvc_size }}

@@ -90,3 +90,10 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     state: present
     template: schedule.yaml.j2
+
+- name: Create a PV-data-excluded backup Schedule for CNPG-managed namespaces
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: cnpg-schedule.yaml.j2
+  when: oadp_backup_cnpg_namespaces | length > 0

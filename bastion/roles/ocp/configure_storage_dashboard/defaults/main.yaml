@@ -1,0 +1,32 @@
+---
+# Data-driven, same shape as configure_custom_alerts' custom_alert_rule_groups —
+# adding/enabling more storage panels later is a defaults edit, not a template
+# change. Each entry becomes one timeseries panel in a single GrafanaDashboard CR.
+storage_dashboard_panels:
+  - title: "PVC Free Space (%)"
+    enabled: true
+    expr: "(kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes) * 100"
+    unit: percent
+    legend: "{{ '{{' }} persistentvolumeclaim {{ '}}' }}"
+
+  - title: "LVM Thin Pool Used (%)"
+    enabled: true   # metric confirmed live 2026-12-01 — see configure_custom_alerts' README "Why percent-used, not percent-free"
+    expr: "topolvm_thinpool_data_percent"
+    unit: percent
+    legend: "{{ '{{' }} device_class {{ '}}' }}"
+
+  - title: "NooBaa Backing Store Used (%)"
+    enabled: true   # metric confirmed live 2026-12-01 — same source as configure_custom_alerts' storage-noobaa group
+    expr: "(NooBaa_total_usage / NooBaa_system_capacity) * 100"
+    unit: percent
+    legend: "NooBaa"
+
+storage_dashboard_name: "{{ cluster_name }}-storage-dashboard"
+
+# Duplicated from configure_grafana's own defaults, not inherited from it — playbooks
+# in this repo use include_role, not roles:, so role defaults don't leak between
+# sibling roles in the same play. Confirmed live: this role failed looking up
+# grafana_namespace/grafana_instance_name until they were added here directly. Keep
+# in sync with configure_grafana/defaults/main.yaml if either changes.
+grafana_namespace: grafana
+grafana_instance_name: "{{ cluster_name }}-grafana"

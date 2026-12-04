@@ -13,9 +13,12 @@ default (see "Backup scope" below).
   `bucketName` not `generateBucketName` — see "Backend: in-cluster NooBaa" below) —
   don't pre-create it separately.
 - Default scope is `oadp_backup_scope: stateful` — only `oadp_backup_stateful_namespaces`
-  (default `postgres`) get backed up. Full-platform backup
-  (`oadp_backup_scope: platform`) is available but opt-in, not the recommended
-  steady state — see "Backup scope" below.
+  (default `[]`, since this repo doesn't deploy the app team's stack itself) get
+  backed up. Full-platform backup (`oadp_backup_scope: platform`) is available but
+  opt-in, not the recommended steady state — see "Backup scope" below.
+- If the app team runs CloudNativePG (CNPG)-managed Postgres, list that namespace in
+  `oadp_backup_cnpg_namespaces`, not `oadp_backup_stateful_namespaces` — see "CNPG-
+  managed Postgres" below for why its PV data needs different handling.
 - For data to actually leave the node, pair this with
   `roles/ocp/configure_mcg_backup_export`'s offsite-export relay — this role only
   writes backups into the in-cluster NooBaa bucket, it doesn't export them.
@@ -23,9 +26,33 @@ default (see "Backup scope" below).
 
 ## Full Details:
 
-`nodeAgent.uploaderType: kopia` enables the CSI data-mover path (application-consistent
-volume snapshots shipped to the `backupLocations` target), useful for active
-database/workload instances — not just etcd/API object backups.
+## Volume backup mechanism: kopia filesystem backup, not CSI snapshots
+
+`nodeAgent.uploaderType: kopia` (on the `DataProtectionApplication`) plus
+`defaultVolumesToFsBackup: true` (on every `Schedule`) means every pod volume is
+backed up by Velero's `nodeAgent` DaemonSet walking the live filesystem and uploading
+it via kopia — useful for active database/workload instances, not just etcd/API
+object backups, and it works without any cloud-provider or CSI snapshot support.
+
+This role deliberately does **not** set `snapshotVolumes: true` on either `Schedule`
+(confirmed 2026-12-01: an earlier version did, but it was a no-op) — Velero's `csi`
+plugin is enabled on the `DataProtectionApplication`, but nothing here creates a
+`VolumeSnapshotClass` labeled `velero.io/csi-volumesnapshot-class: "true"`, and no
+`snapshotLocations` are configured. Without either, there's no actual CSI snapshot
+target for `snapshotVolumes` to use, so setting it `true` doesn't do anything —
+`defaultVolumesToFsBackup`/kopia is the only volume-backup path actually active here.
+
+**Future enhancement, not yet built**: TopoLVM's CSI driver backs its volumes with
+LVM thin-pool snapshots, which are near-instant and copy-on-write — likely
+meaningfully cheaper/faster than a full kopia file-level walk for large PVs, but this
+needs verifying against a live cluster (TopoLVM's `CreateSnapshot` support, and
+whether `snapshot-controller`/the CSI snapshotter sidecar are actually deployed by
+`lvms-operator`). Wiring this in would mean adding a `VolumeSnapshotClass` for
+`topolvm.io` labeled for Velero and a `snapshotLocations` entry on the
+`DataProtectionApplication`, then deciding how the CSI-snapshot and kopia-FS-backup
+paths should coexist for namespaces with a mix of small and large volumes — don't
+just flip `snapshotVolumes: true` back on without that design work, it would silently
+no-op again.
 
 ## Backend: in-cluster NooBaa
 
@@ -86,6 +113,27 @@ handled by `roles/common/export_backup_from_noobaa`'s offsite-export relay inste
 (`excludedNamespaces: oadp_backup_excluded_namespaces`), cluster resources included.
 Useful for a one-off full-state snapshot before a risky change, but not the
 recommended steady-state default now that stateful-only scope exists.
+
+## CNPG-managed Postgres
+
+CloudNativePG's own Barman Cloud backup already owns the Postgres PV data path with
+continuous WAL archiving, giving true point-in-time recovery — a second, uncoordinated
+Velero/kopia snapshot of the same live PGDATA volume is redundant at best and, absent
+any coordination with CNPG's own checkpoint/WAL state, not guaranteed to be
+application-consistent at worst. So `oadp_backup_cnpg_namespaces` gets its own
+`Schedule` (`cnpg-schedule.yaml.j2`, `{{ oadp_backup_schedule_name }}-cnpg`) with
+`snapshotVolumes`/`defaultVolumesToFsBackup: false` — it backs up everything else in
+the namespace (Secrets, ConfigMaps, the CNPG `Cluster` CR itself) for faster redeploy,
+but never touches the Postgres PV. `schedule.yaml.j2`'s normal stateful Schedule also
+excludes any namespace listed here, so the same PV can't end up double-backed-up by
+both.
+
+This implies an ask of the application team, not something this role can configure on
+their behalf (this repo doesn't deploy or manage CNPG — see CLAUDE.md): point CNPG's
+own Barman Cloud target at the same in-cluster NooBaa endpoint this role already uses,
+then hand us that bucket name so it can be added to `export_backup_from_noobaa`'s
+`backup_export_buckets` list — otherwise CNPG's PITR backups exist in-cluster but
+never leave the node, defeating the point of the offsite-export relay.
 
 ## Triggering an ad-hoc backup or restore
 

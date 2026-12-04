@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: {{ cluster_name }}-quay-config-bundle
-  namespace: openshift-quay
+  namespace: {{ quay_namespace }}
 type: Opaque
 stringData:
   config.yaml: |
@@ -12,8 +12,11 @@ stringData:
         - access_key: "{{ obc_secret.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}"
           secret_key: "{{ obc_secret.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}"
           bucket_name: "{{ obc_configmap.resources[0].data.BUCKET_NAME }}"
-          hostname: "{{ obc_configmap.resources[0].data.BUCKET_HOST }}"
+          # Expand to FQDN — storage proxy can't resolve a bare *.svc. See README.
+          hostname: "{{ obc_configmap.resources[0].data.BUCKET_HOST | regex_replace('[.]svc$', '.svc.cluster.local') }}"
           port: "{{ obc_configmap.resources[0].data.BUCKET_PORT }}"
           is_secure: true
+          storage_path: /datastorage/registry
     DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: ["default"]
     DISTRIBUTED_STORAGE_PREFERENCE: ["default"]
+    FEATURE_PROXY_STORAGE: true

@@ -54,6 +54,19 @@ oc_mirror_poll_interval: 60
 # https://mirror.openshift.com/pub/cgw/mirror-registry/ periodically).
 mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw/mirror-registry/{{ mirror_registry_version }}/mirror-registry-amd64.tar.gz"
 
+# Not used by any role in this repo — staged purely so the application teams have
+# helm available as a day-2 tool on the otherwise fully-disconnected bastion.
+# helm_version is pinned in staging/inventory/inventory.yaml (single source).
+helm_download_url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+
+# Used by export_backup_from_noobaa/push_backup_to_internal_target on the bastion —
+# confirmed live gap: those roles used to download this directly on the bastion,
+# which has no internet route at all. Moved here so it travels in the bundle like
+# every other tool, same as helm above. Not version-pinned (rclone has no versioned
+# install-time API dependency the way oc/openshift-install do) — same "current"
+# rolling URL this predates the staging/bastion split with.
+rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
+
 # Bare string = default catalog/channel; dict = { name, channel?, catalog? }
 # (redhat|certified|community|marketplace, default redhat).
 #
@@ -92,6 +105,19 @@ oc_mirror_operator_packages: >-
       { 'name': 'metallb-operator', 'channel': operator_catalog.metallb.channel },
       { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
     ]
+    +
+    # Mirrored for the application teams' own use via OLM — none of this repo's own
+    # roles install or manage these operators, so there's no corresponding
+    # roles/ocp/configure_* consuming them. Default (catalog-default) channel for
+    # all but nginx-gateway-fabric, which isn't in redhat-operators.
+    [
+      { 'name': 'cluster-observability-operator' },
+      { 'name': 'openshift-custom-metrics-autoscaler-operator' },
+      { 'name': 'kubernetes-nmstate-operator' },
+      { 'name': 'cincinnati-operator' },
+      { 'name': 'local-storage-operator' },
+      { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
+    ]
   }}
 
 # Plain (non-operator) images mirrored alongside the operator catalogs above —
@@ -101,3 +127,5 @@ oc_mirror_additional_images:
   - registry.redhat.io/rhel10/support-tools:1786467197
   - registry.redhat.io/rhel10/rhel-guest-image:latest
   - registry.access.redhat.com/ubi9/python-312:9.8-1786510252
+  # Used by configure_scheduled_backup_export's CronJob to SSH to the bastion.
+  - registry.redhat.io/rhel9/openssh-client:latest

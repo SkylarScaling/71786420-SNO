@@ -1,0 +1,33 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: {{ storage_dashboard_name }}
+  namespace: {{ grafana_namespace }}
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: "{{ grafana_instance_name }}"
+  json: |
+    {
+      "title": "Storage",
+      "timezone": "browser",
+      "panels": [
+{% for panel in storage_dashboard_panels | selectattr('enabled') | list %}
+        {
+          "id": {{ loop.index }},
+          "title": "{{ panel.title }}",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 24, "x": 0, "y": {{ loop.index0 * 8 }} },
+          "fieldConfig": { "defaults": { "unit": "{{ panel.unit }}" }, "overrides": [] },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "{{ panel.expr }}",
+              "legendFormat": "{{ panel.legend }}"
+            }
+          ]
+        }{% if not loop.last %},{% endif %}
+
+{% endfor %}
+      ]
+    }

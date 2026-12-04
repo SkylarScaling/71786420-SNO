@@ -4,33 +4,43 @@ metadata:
   name: {{ loki_lokistack_name }}
   namespace: {{ loki_namespace }}
 spec:
+  managementState: Managed
   size: {{ lokistack_size }}
+  replicationFactor: 1
   storageClassName: {{ loki_storage_class }}
   storage:
     secret:
       name: {{ loki_bucket_name }}-s3
       type: s3
+    # Trust NooBaa's S3 TLS cert — see README "Confirmed-live fixes".
+    tls:
+      caName: openshift-service-ca.crt
     schemas:
       - version: v13
         effectiveDate: "2024-01-01"
-  # "openshift-logging" tenant mode wires the gateway up to OpenShift OAuth/RBAC for
-  # in-console log access (what configure_log_forwarding's lokiStack output type
-  # expects on the write path). NOTE: configure_grafana's Loki datasource in this
-  # scaffold targets the query-frontend Service directly (bypassing the gateway) for
-  # simplicity on a single test cluster — VERIFY that's actually reachable/authorized
-  # under this tenant mode on a live cluster; it may need a bearer token or the
-  # gateway endpoint with tenant query params instead.
+  # Wires the gateway to OpenShift OAuth/RBAC — see README.
   tenants:
     mode: openshift-logging
+  # Single replica per component for a single-node cluster — see README.
+  template:
+    compactor:     { replicas: 1 }
+    distributor:   { replicas: 1 }
+    gateway:       { replicas: 1 }
+    indexGateway:  { replicas: 1 }
+    ingester:      { replicas: 1 }
+    querier:       { replicas: 1 }
+    queryFrontend: { replicas: 1 }
   limits:
     global:
+      # Raised ingestion limits — see README "Confirmed-live fixes".
+      ingestion:
+        ingestionRate: {{ loki_ingestion_rate_mb }}
+        ingestionBurstSize: {{ loki_ingestion_burst_mb }}
+        perStreamRateLimit: {{ loki_per_stream_rate_mb }}
+        perStreamRateLimitBurst: {{ loki_per_stream_burst_mb }}
       retention:
-        # See README: this is the one supported global total-retention knob.
         days: {{ loki_retention_days }}
-        # Approximation of a "hot" 7-day tier: an explicit shorter override for the
-        # noisiest/least-valuable stream (application logs), while the global 30-day
-        # figure above covers everything (including infrastructure/audit) overall.
-        # This is NOT a real hot/cold storage tier — see README caveat.
+        # "Hot" window approximation for application logs — see README "Retention model".
         streams:
           - days: {{ loki_hot_retention_days }}
             priority: 1

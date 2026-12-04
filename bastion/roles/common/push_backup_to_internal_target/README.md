@@ -25,8 +25,11 @@ needed at all.
 ## Full Details:
 
 It pushes `{{ backup_export_workspace }}` (the data `export_backup_from_noobaa`
-staged there) to the target using `rclone` (downloaded here into `{{ bin_dir }}`,
-same convention as the other backup-export roles).
+staged there) to the target using `rclone`, assumed already present at `{{ bin_dir
+}}/rclone` — `stage_mirror_content`/`unpack_bastion_bundle` stage and extract it
+(this role used to download it directly on the bastion itself, which has no
+internet route at all — confirmed live gap, fixed by moving the download into the
+bundle pipeline instead, same as `export_backup_from_noobaa`).
 
 ## Target type: `backup_internal_target_type`
 

@@ -1,0 +1,6 @@
+---
+- name: Create the storage GrafanaDashboard
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: storage-dashboard.yaml.j2

@@ -41,6 +41,8 @@ the `mcg_s3_*` facts directly.
 | `loki_operator_namespace` | `openshift-operators-redhat` | Where the Loki Operator's Subscription/OperatorGroup install — Red Hat's documented namespace for it, kept separate from `loki_namespace` on purpose (see below). |
 | `loki_storage_class` | `{{ lvms_vg_name \| default('vg1') }}` | Block storage for LokiStack's own WAL/index PVCs — distinct from the NooBaa-backed object bucket. |
 | `loki_lokistack_name` | `{{ cluster_name }}-loki` | **Must stay in sync** with `configure_grafana`'s Loki datasource and `configure_log_forwarding`'s `lokiStack` output — all three assume the same LokiStack-generated Service names. |
+| `loki_ingestion_rate_mb` / `loki_ingestion_burst_mb` | `8` / `16` | `spec.limits.global.ingestion.ingestionRate`/`ingestionBurstSize` — confirmed live: `1x.demo`'s own built-in limits (4 MB/s) are too low for an initial backlog/audit-log volume, causing collector 429s. |
+| `loki_per_stream_rate_mb` / `loki_per_stream_burst_mb` | `5` / `15` | `spec.limits.global.ingestion.perStreamRateLimit`/`perStreamRateLimitBurst` — same ingestion-limit fix as above. |
 
 ## Why the operator installs into a separate namespace
 
@@ -72,6 +74,24 @@ mechanism (there's no separate hot/cold backend here, just a shorter deletion wi
 for one log stream). If the real requirement is genuinely a two-tier storage
 architecture, that would need a different backend design entirely; confirm which
 interpretation the customer actually needs.
+
+## Confirmed-live fixes
+
+- **Namespace creation**: this role now creates `loki_namespace` itself before the
+  `ObjectBucketClaim` step, rather than assuming something else already created it —
+  confirmed live: the OBC step failed outright ("namespace openshift-logging not
+  found") when nothing had created it yet.
+- **S3 TLS verification**: `spec.storage.tls.caName: openshift-service-ca.crt` —
+  confirmed live: the Loki Compactor crashed (`x509: certificate signed by unknown
+  authority`) connecting to NooBaa's S3 endpoint without it.
+  `openshift-service-ca.crt` is a ConfigMap OpenShift auto-populates in every
+  namespace with the current service CA bundle — no manual ConfigMap/injection step
+  needed.
+- **Single-replica everything**: `replicationFactor: 1` plus explicit `replicas: 1`
+  on every `spec.template` component — confirmed live: on a single node, the
+  ingester otherwise warns about requesting more replicas than the replication
+  factor supports.
+- **Ingestion limits** raised — see the ingestion vars above.
 
 ## Known gaps / needs live-cluster verification
 

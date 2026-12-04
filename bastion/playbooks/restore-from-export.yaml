@@ -1,0 +1,46 @@
+---
+# Reverse of export-backup.yaml — pulls previously-exported backup data back onto
+# the bastion and uploads it into a freshly re-provisioned cluster's NooBaa
+# instance, for restoring after total node loss (where the old cluster's own NooBaa/
+# Velero Backup CRs no longer exist). See
+# roles/ocp/configure_oadp_backup/README.md's "CNPG-managed Postgres" section for
+# why CNPG's own Postgres data isn't part of this path — restore that separately via
+# CNPG's own Barman-based restore.
+#
+# 'media' has no automatable pull half (same as export) — physically copy the
+# exported data from removable media into backup_restore_workspace (same default
+# path as backup_export_workspace) before running this.
+# 'network'/'both' need staging/playbooks/retrieve-backup.yaml run first, and its
+# resulting bundle physically copied (or rsynced) here, before running this.
+#
+# Once Velero's BackupStorageLocation picks up the restored backup metadata (the
+# last task below waits for it), finish with
+# bastion/playbooks/trigger-restore.yaml -e trigger_oadp_restore_backup_name=<name>.
+- name: Pull exported backup data back onto the bastion (network/both only)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [restore_from_export]
+  tasks:
+    - include_role:
+        name: unpack_bastion_restore_bundle
+      when: backup_egress_mode in ['network', 'both']
+
+- name: Pull exported backup data back onto the bastion (internal only)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [restore_from_export]
+  tasks:
+    - include_role:
+        name: pull_backup_from_internal_target
+      when: backup_egress_mode == 'internal'
+
+- name: Upload the retrieved backup data into the re-provisioned cluster's NooBaa
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [restore_from_export]
+  tasks:
+    - include_role:
+        name: import_backup_to_noobaa

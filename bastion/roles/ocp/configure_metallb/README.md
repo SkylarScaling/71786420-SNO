@@ -18,12 +18,12 @@ Installs the MetalLB operator and creates a `MetalLB` CR, an `IPAddressPool`, an
 The default OCP Ingress Controller already handles HTTP(S) traffic to applications
 without any VIP — true single-node doesn't need one for API/Ingress. MetalLB exists
 here purely to give middleware services that speak raw TCP (not HTTP) a routable
-external IP, since Routes/Ingress can't front non-HTTP(S) protocols. Today
-`configure_redis`'s optional `redis_expose_external` is the only `Service` of `type:
-LoadBalancer` this repo itself creates — the application team's own stack (RabbitMQ,
-Postgres, Keycloak) is free to create its own `LoadBalancer` Services against the
-same `IPAddressPool` if it needs this, outside this repo's control. This role only
-provides the LoadBalancer IP infrastructure, not the Services that consume it.
+external IP, since Routes/Ingress can't front non-HTTP(S) protocols. This repo doesn't
+create any `type: LoadBalancer` Service itself — the application team's own stack
+(RabbitMQ, Postgres, Keycloak, Redis) is free to create its own `LoadBalancer`
+Services against the same `IPAddressPool` if it needs this, outside this repo's
+control. This role only provides the LoadBalancer IP infrastructure, not the Services
+that consume it.
 
 Layer 2 mode (`L2Advertisement`) is used rather than BGP — appropriate for a
 single-switch, single-node bare-metal environment with no routing peer to speak BGP to.

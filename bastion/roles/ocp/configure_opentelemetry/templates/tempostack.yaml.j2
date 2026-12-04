@@ -4,6 +4,11 @@ metadata:
   name: {{ tempo_stack_name }}
   namespace: {{ tempo_namespace }}
 spec:
+  tenants:
+    mode: openshift
+    authentication:
+      - tenantName: {{ tempo_tenant_name }}
+        tenantId: "{{ tempo_tenant_id }}"
   storageSize: 10Gi
   storageClassName: {{ tempo_storage_class }}
   resources:
@@ -12,10 +17,15 @@ spec:
         memory: 2Gi
         cpu: "1"
   template:
+    gateway:
+      enabled: true
     queryFrontend:
       jaegerQuery:
-        enabled: true
+        enabled: false
   storage:
     secret:
       name: {{ tempo_bucket_name }}-s3
       type: s3
+    tls:
+      enabled: true
+      caName: openshift-service-ca.crt

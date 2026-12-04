@@ -1,0 +1,20 @@
+---
+# media (default): just produce the tar.gz and print instructions for a human to
+# carry it to the bastion on removable media. rsync (opt-in): also push it directly
+# to the bastion, reusing the same bastion_transfer_* vars package_bastion_bundle
+# already established for staging-to-bastion pushes.
+bastion_transfer_method: media
+
+bastion_restore_bundle_export_dir: /tmp/staging-restore-export
+bastion_restore_bundle_name: "sno-bastion-restore-bundle-{{ cluster_name }}.tar.gz"
+
+# Same default path pull_backup_from_external_target populates (role defaults
+# aren't shared across roles, so duplicated rather than centralized).
+backup_restore_staging_workspace: /opt/backup-restore-staged
+
+# rsync opt-in transfer target — same vars package_bastion_bundle already defines
+# for staging-to-bastion pushes (duplicated here rather than shared).
+bastion_transfer_host: ""
+bastion_transfer_user: root
+bastion_transfer_ssh_key: "{{ ssh_private_key }}"
+bastion_transfer_dest_dir: /root

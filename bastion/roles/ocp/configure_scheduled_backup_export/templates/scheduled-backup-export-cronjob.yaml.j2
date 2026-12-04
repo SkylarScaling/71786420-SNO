@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ scheduled_backup_export_cronjob_name }}
+  namespace: {{ scheduled_backup_export_namespace }}
+spec:
+  schedule: "{{ scheduled_backup_export_schedule }}"
+  suspend: {{ not scheduled_backup_export_enabled }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: export
+              image: {{ scheduled_backup_export_ssh_image }}
+              env:
+                - name: HOME
+                  value: /tmp
+              command:
+                - /bin/sh
+                - -c
+                - >
+                  ssh -i /etc/ssh-key/id_ed25519
+                  -o StrictHostKeyChecking=accept-new
+                  -o UserKnownHostsFile=/tmp/known_hosts
+                  {{ scheduled_backup_export_bastion_user }}@{{ scheduled_backup_export_bastion_host }}
+                  "cd {{ scheduled_backup_export_playbook_dir }} && ansible-playbook export-backup.yaml -e backup_egress_mode={{ scheduled_backup_export_egress_mode }}"
+              volumeMounts:
+                - name: ssh-key
+                  mountPath: /etc/ssh-key
+                  readOnly: true
+          volumes:
+            - name: ssh-key
+              secret:
+                secretName: scheduled-backup-export-ssh-key
+                defaultMode: 0400

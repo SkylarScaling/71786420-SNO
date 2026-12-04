@@ -5,6 +5,36 @@
 # staging/inventory/inventory.yaml), not by writing a new role. Entries with
 # enabled: false are skipped entirely — used below for rules whose metric names
 # can't be confirmed without a live cluster. See README before enabling one.
+# Metric names and thresholds for the storage-lvms/storage-noobaa groups below —
+# pulled out as vars (rather than inlined in expr:) so confirming the real values
+# against a live cluster is a one-line override here or in
+# staging/inventory/inventory.yaml, not a template edit. Metric names below are
+# confirmed live (2026-12-01) against this customer's cluster; thresholds are still
+# placeholders needing real capacity/growth-rate numbers — see README "Known gaps".
+#
+# Both groups compare a percent-USED metric against a percent-USED threshold
+# (warning fires above storage_*_warning_threshold_pct) — not percent-FREE, despite
+# the similar var names used in the storage-lvms/storage-noobaa split before this was
+# confirmed live. See README "Why percent-used, not percent-free" for why.
+
+# topolvm_volumegroup_available_bytes/size_bytes (the original guess, also confirmed
+# to exist) track the LVM volume group itself, which the thin pool claims its full
+# sizePercent share of at creation time — that pair stays roughly flat over the
+# cluster's life and won't reflect real day-to-day growth. topolvm_thinpool_data_percent
+# tracks the thin pool's actual data fill, already expressed as 0-100, so no ratio
+# calculation is needed here at all.
+storage_lvms_used_pct_metric: topolvm_thinpool_data_percent   # confirmed live
+storage_lvms_warning_threshold_pct: 80    # TODO: confirm against real capacity/growth rate
+storage_lvms_critical_threshold_pct: 90   # TODO: confirm against real capacity/growth rate
+
+# NooBaa doesn't expose a free-bytes metric at all — confirmed live, the full
+# NooBaa_* metric list has capacity and usage, not capacity and available. So this
+# group computes percent-used itself rather than reading a pre-computed ratio.
+storage_noobaa_capacity_metric: NooBaa_system_capacity   # confirmed live
+storage_noobaa_usage_metric: NooBaa_total_usage          # confirmed live — TODO: confirm this is scoped to our one pv-pool backing store, not a broader aggregate
+storage_noobaa_warning_threshold_pct: 80    # TODO: confirm against real capacity/growth rate
+storage_noobaa_critical_threshold_pct: 90   # TODO: confirm against real capacity/growth rate
+
 custom_alert_rule_groups:
   - name: storage
     enabled: true
@@ -26,42 +56,53 @@ custom_alert_rule_groups:
             cluster with no failover — act before the volume fills.
 
   - name: storage-lvms
-    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    enabled: true    # metric names confirmed live 2026-12-01; thresholds still placeholders — see README "Known gaps"
     rules:
-      - alert: LVMVolumeGroupSpaceLow
+      - alert: LVMThinPoolSpaceLow
         expr: >-
-          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.20
+          {{ storage_lvms_used_pct_metric }} > {{ storage_lvms_warning_threshold_pct }}
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is running low on free space"
+          summary: "LVMS thin pool on {{ '{{' }} $labels.device_class {{ '}}' }} is running low on free space"
           description: >-
-            Less than 20% free space remains in the volume group backing LVMS-provisioned
-            PVCs (vg1 by default). New PVC/PV-pool growth will start failing soon.
-      - alert: LVMVolumeGroupSpaceCritical
+            The LVMS thin pool is over {{ storage_lvms_warning_threshold_pct }}% full.
+            New PVC/PV-pool growth will start failing soon.
+      - alert: LVMThinPoolSpaceCritical
         expr: >-
-          (topolvm_volumegroup_available_bytes / topolvm_volumegroup_size_bytes) < 0.10
+          {{ storage_lvms_used_pct_metric }} > {{ storage_lvms_critical_threshold_pct }}
         for: 10m
         labels:
           severity: critical
         annotations:
-          summary: "LVMS volume group {{ '{{' }} $labels.device_class {{ '}}' }} is critically low on free space"
+          summary: "LVMS thin pool on {{ '{{' }} $labels.device_class {{ '}}' }} is critically low on free space"
           description: >-
-            Less than 10% free space remains in the volume group backing LVMS-provisioned
-            PVCs (vg1 by default).
+            The LVMS thin pool is over {{ storage_lvms_critical_threshold_pct }}% full.
 
   - name: storage-noobaa
-    enabled: false   # unverified metric names — see README "Known gaps" before enabling
+    enabled: true    # metric names confirmed live 2026-12-01; thresholds still placeholders — see README "Known gaps"
     rules:
       - alert: NooBaaBackingStoreSpaceLow
         expr: >-
-          NooBaa_system_health < 1
+          ({{ storage_noobaa_usage_metric }} / {{ storage_noobaa_capacity_metric }}) * 100 > {{ storage_noobaa_warning_threshold_pct }}
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "NooBaa (MCG) is reporting degraded health"
+          summary: "NooBaa (MCG) backing store is running low on free capacity"
           description: >-
-            Placeholder expression — NooBaa's real capacity/health metric names
-            haven't been confirmed against a live cluster. See README before enabling.
+            NooBaa's default backing store is over {{ storage_noobaa_warning_threshold_pct }}%
+            full. New bucket growth (LokiStack, Tempo, Quay, OADP backups) will start
+            failing soon.
+      - alert: NooBaaBackingStoreSpaceCritical
+        expr: >-
+          ({{ storage_noobaa_usage_metric }} / {{ storage_noobaa_capacity_metric }}) * 100 > {{ storage_noobaa_critical_threshold_pct }}
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NooBaa (MCG) backing store is critically low on free capacity"
+          description: >-
+            NooBaa's default backing store is over {{ storage_noobaa_critical_threshold_pct }}%
+            full.

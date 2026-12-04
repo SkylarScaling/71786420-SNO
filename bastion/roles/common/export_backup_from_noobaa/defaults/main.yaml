@@ -12,4 +12,3 @@ backup_export_workspace: /opt/backup-export
 # Same bin_dir convention used elsewhere in this repo (role defaults aren't shared
 # across roles, so duplicated rather than centralized).
 bin_dir: "~/.local/bin"
-rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zip"

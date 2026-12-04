@@ -19,6 +19,19 @@
   retries: 30
   delay: 20
 
+# Can't assume loki_namespace already exists — see README "Confirmed-live fixes".
+- name: Ensure the Loki storage namespace exists
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ loki_namespace }}"
+        labels:
+          openshift.io/cluster-monitoring: "true"
+
 - name: Create an ObjectBucketClaim backed by NooBaa for Loki's chunk/object storage
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

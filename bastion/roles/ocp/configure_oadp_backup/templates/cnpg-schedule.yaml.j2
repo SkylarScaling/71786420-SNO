@@ -1,0 +1,22 @@
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: {{ oadp_backup_schedule_name }}-cnpg
+  namespace: openshift-adp
+spec:
+  schedule: "{{ oadp_backup_schedule_cron }}"
+  template:
+    includedNamespaces:
+{% for ns in oadp_backup_cnpg_namespaces %}
+      - {{ ns }}
+{% endfor %}
+    includeClusterResources: false
+    # CNPG's own Barman Cloud backup owns the Postgres PV data (WAL archiving/PITR) —
+    # this Schedule backs up everything else in the namespace (Secrets, ConfigMaps,
+    # the CNPG Cluster CR itself) for faster redeploy, not PITR. See README "CNPG-
+    # managed Postgres". snapshotVolumes is omitted (not set false) for the same
+    # reason schedule.yaml.j2 omits it — no CSI snapshot target is configured
+    # anywhere in this role, so the field would be a no-op either way; explicitly
+    # false here would wrongly suggest it's otherwise in play.
+    defaultVolumesToFsBackup: false
+    ttl: {{ oadp_backup_ttl }}

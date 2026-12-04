@@ -1,0 +1,31 @@
+---
+- name: Fail fast on an unsupported scheduled_backup_export_egress_mode
+  fail:
+    msg: >
+      scheduled_backup_export_egress_mode must be 'media' or 'internal' —
+      'network'/'both' need the staging hop (the only host with real internet) and
+      can't be automated from inside the cluster. Run bastion/playbooks/export-backup.yaml
+      manually for those modes instead. See this role's README.
+  when: scheduled_backup_export_egress_mode not in ['media', 'internal']
+
+- name: Fail fast if the bastion SSH target isn't configured
+  fail:
+    msg: >
+      scheduled_backup_export_bastion_host/scheduled_backup_export_bastion_user must
+      be set (staging/inventory/inventory.yaml's vars block) before this role can
+      schedule exports. See this role's README.
+  when: >
+    (scheduled_backup_export_bastion_host | default('') | length == 0)
+    or (scheduled_backup_export_bastion_user | default('') | length == 0)
+
+- name: Create the SSH key Secret the CronJob authenticates to the bastion with
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: scheduled-backup-export-secret.yaml.j2
+
+- name: Create the scheduled backup export CronJob
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: scheduled-backup-export-cronjob.yaml.j2

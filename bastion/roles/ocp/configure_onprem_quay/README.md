@@ -8,11 +8,30 @@ distinct from the temporary bootstrap Quay (`mirror-registry`, via
 
 Non-HA is deliberate, not a gap: there's no availability requirement at this scale,
 and keeping Quay's footprint small matters more than registry redundancy on a true
-SNO. `quay_replicas: 1` (default) is the actual, enforced replica count (see below) —
-bump it if that priority ever changes.
+SNO. `quay_replicas: 1` (default) is set via the `quay` component's `overrides.replicas`
+field on the `QuayRegistry` CR (see below) — bump it if that priority ever changes.
 
 Backs Quay's registry storage with an object bucket from the `openshift-storage`
 NooBaa instance `roles/ocp/configure_mcg` provisions — this role must run after it.
+
+Deploys into `quay_namespace` (default `quay-enterprise` — this customer's own
+standing namespace convention for Quay; override per-environment in
+`staging/inventory/inventory.yaml` if a future environment needs something else).
+
+## Storage downloads
+
+**Confirmed live**: `FEATURE_PROXY_STORAGE: true` is set so image-pull clients
+download blobs through Quay itself instead of following redirects straight to the
+internal NooBaa S3 service — without it, pulls failed with HTTP 502s because NGINX's
+storage-proxy resolver couldn't resolve the short `*.svc` hostname at all (pod DNS
+search-domain expansion doesn't apply there). The `hostname` field is explicitly
+expanded to the fully-qualified `*.svc.cluster.local` form for the same reason.
+`storage_path: /datastorage/registry` is also required — Quay's `RadosGWStorage`
+driver fails to initialize without it (`TypeError: RadosGWStorage.__init__() missing
+1 required positional argument: 'storage_path'`, confirmed live).
+
+Re-running this role updates the existing config bundle Secret; the Quay Operator
+reconciles the change and rolls out the application pods on its own.
 
 ## What's deliberately turned off to keep this lightweight
 
@@ -22,22 +41,71 @@ NooBaa instance `roles/ocp/configure_mcg` provisions — this role must run afte
 - `mirror: managed: false` — Quay's own built-in repo-mirroring worker is unused;
   this repo's content flow is `oc-mirror`, not Quay's mirroring feature.
 - `horizontalpodautoscaler: managed: false` — no autoscaling.
-- Quay's app Deployment is explicitly scaled to `quay_replicas` (1) after creation —
-  see "Known gaps" below for why this needs an explicit scale task rather than a CR
-  field.
+- Replica count is set directly on the `quay` component's `overrides.replicas` field
+  on the `QuayRegistry` CR (`quay_replicas`, default `1`) — **confirmed live: don't
+  scale the generated Deployment manually** (e.g. via `kubernetes.core.k8s_scale`).
+  The Quay Operator reconciles `quay-app` continuously and overwrites any manual
+  scale on its next pass; `overrides.replicas` is the only change that sticks.
 - **Kept as the operator's own managed, single-instance Postgres+Redis** for Quay's
   metadata/build-log DB, rather than sharing any database the application stack
   brings with it — deliberately not coupling Quay's availability to the
   application's own database, even though sharing would save a bit more footprint.
   Revisit if resource pressure becomes a real constraint.
 
-## Known gaps in this scaffold
+## Trusting the mirror registry and Quay Ingress CAs for image pulls
 
-- The operator-deployment readiness check in `tasks/main.yaml` can't predict the exact
-  deployment name (it embeds a patch version) and is best-effort (`ignore_errors`) —
-  confirm the operator is actually ready before the `ObjectBucketClaim` step runs, or
-  add a `retries` loop against `csv` status instead.
-- The `quay-app` Deployment is located via the `quay-component=quay-app` label
-  selector (the operator's convention) rather than a predictable name, since the
-  generated Deployment name includes the QuayRegistry name — verify this selector
-  against the actual installed operator version on first real run.
+`route`/`tls` are both operator-managed (see `quayregistry.yaml.j2`), so Quay's
+externally-reachable hostname serves a cert signed by the cluster's default Ingress
+Controller CA, not a well-known public CA. Without explicitly trusting that CA,
+`podman`/`crio` image pulls against Quay's Route hostname fail certificate
+validation. There was no code for this anywhere in the repo; the previous workaround
+was a one-off `oc patch image.config.openshift.io` run by hand.
+
+This role reads the Ingress CA from the `default-ingress-cert` ConfigMap in
+`openshift-config-managed` (the standard, documented source — no need to extract the
+router's TLS Secret directly), writes it into a ConfigMap in `openshift-config` keyed
+by Quay's actual Route hostname (read from the Route's own `status.ingress`, not
+guessed), and points `image.config.openshift.io/cluster`'s
+`spec.additionalTrustedCA.name` at it.
+
+**That same ConfigMap also carries the bastion's own bootstrap mirror registry's CA**
+(`roles/common/deploy_mirror_registry`), keyed by `mirror_registry_quay_hostname`
+(port encoded as `..` instead of `:`, since ConfigMap data keys can't contain a
+colon — not yet confirmed against a live cluster, verify pulls from the mirror
+registry still work once this runs live). **Caveat**: `additionalTrustedCA` takes
+exactly one ConfigMap reference total — this is why both CAs are written into the
+*same* ConfigMap here rather than one patch per CA, which would silently replace
+whichever one isn't in the most recent patch. Confirmed live: an earlier version of
+this role only wrote Quay's own CA here, silently dropping the mirror registry's CA
+reference (image pulls against the mirror registry stopped being trusted via this CR,
+even though node-level OS trust via `additionalTrustBundle`/`generate_install_config`
+was unaffected) — if a third role ever needs to trust a fourth CA, add its hostname
+key to this same ConfigMap too, don't add a second `additionalTrustedCA` patch
+anywhere in the repo.
+
+`Image` is a CRD-backed aggregated-API type, which doesn't support `merge_type:
+strategic-merge` — confirmed live (customer hit a 415 Unsupported Media Type) — so
+this patch uses `merge_type: merge` (RFC 7386) instead.
+
+## ConsoleLink
+
+A `ConsoleLink` (`<cluster_name>-quay`) is added to the OCP console's application
+menu, under `console_link_section` (default `SNO Platform Tools` — same section name
+`configure_grafana`'s own ConsoleLink uses), pointing at Quay's Route hostname (read
+from `quay_route`, already fetched for the Ingress-CA trust task above — no separate
+lookup needed).
+
+## Operator and app readiness checks
+
+Both readiness checks use label selectors rather than predictable names — **confirmed
+live**, since the Quay Operator's own Deployment name embeds a patch version
+(`quay-operator.v3.13.11`, etc.) that shifts on every operator update, and the
+`quay-app` Deployment's generated name includes the QuayRegistry name:
+
+- Operator Deployment: `operators.coreos.com/quay-operator.{{ quay_namespace }}`
+  (OLM's own generated label, not a hardcoded versioned name — namespace-dependent,
+  so it's templated rather than assumed).
+- App Deployment: `quay-component=quay` (not `quay-component=quay-app` — confirmed
+  against a live install; the `-app` suffix doesn't appear in the actual label).
+- Route: `quay-component=quay-app-route` — confirmed live that `quay-component=quay`
+  alone matches multiple Quay-managed resources, not just the Route.

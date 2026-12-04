@@ -1,4 +1,9 @@
 ---
+# Same bin_dir convention used elsewhere in this repo (role defaults aren't shared
+# across roles, so duplicated rather than centralized) — was missing here entirely
+# despite this role's tasks referencing {{ bin_dir }}/rclone.
+bin_dir: "~/.local/bin"
+
 # Which rclone backend to push to: s3 (default) | smb | sftp | local. The backup
 # target the customer already runs on the disconnected network (same private
 # network/switch as the bastion and SNO node) doesn't have to be S3-compatible —

@@ -21,6 +21,15 @@
     - include_role:
         name: configure_grafana
 
+- name: Configure the custom storage Grafana dashboard
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [configure_logging, configure_storage_dashboard]
+  tasks:
+    - include_role:
+        name: configure_storage_dashboard
+
 - name: Configure log forwarding (SIEM + LokiStack outputs)
   hosts: localhost
   connection: local

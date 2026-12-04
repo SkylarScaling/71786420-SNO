@@ -1,0 +1,10 @@
+---
+# Where the staging-produced restore bundle lands on the bastion once physically
+# copied (or rsynced) back over. Default assumes the operator extracted (or will
+# extract) the tar.gz into this directory — point this at the actual tar.gz path if
+# extracting manually isn't desired; this role extracts it itself when given a file.
+bastion_restore_bundle_path: "~/sno-bastion-restore-bundle.tar.gz"
+
+# Same default path import_backup_to_noobaa reads from (role defaults aren't shared
+# across roles, so duplicated rather than centralized).
+backup_restore_workspace: "{{ backup_export_workspace | default('/opt/backup-export') }}"

@@ -19,6 +19,12 @@
   retries: 30
   delay: 20
 
+- name: Create log-collector ServiceAccount and RBAC
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: log-collector-rbac.yaml.j2
+
 - name: Create ClusterLogForwarder to the external SIEM endpoint
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

@@ -29,13 +29,19 @@ here into `{{ bin_dir }}`) in "mirror to disk" mode to produce a self-contained
 archive under `{{ oc_mirror_workspace }}/archive` — no registry needs to run on this
 host.
 
-Also downloads the raw `oc-mirror`, `mirror-registry`, `openshift-install`, and `oc`
-tarballs under `{{ mirror_installers_dir }}` (not just extracting `oc-mirror` into
-`{{ bin_dir }}` for its own use) — the bastion has no internet route at all, so it
-can't fetch any of these itself; `package_bastion_bundle`/`unpack_bastion_bundle`
-carry them over inside the bundle the same way they carry the content archive, and
-`deploy_mirror_registry` unarchives `oc-mirror`/`mirror-registry` from that bundled
-copy. See `docs/architectural-decisions.md` #1.
+Also downloads the raw `oc-mirror`, `mirror-registry`, `openshift-install`, `oc`,
+`helm`, and `rclone` tarballs under `{{ mirror_installers_dir }}` (not just
+extracting `oc-mirror` into `{{ bin_dir }}` for its own use) — the bastion has no
+internet route at all, so it can't fetch any of these itself;
+`package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
+the same way they carry the content archive, and `deploy_mirror_registry` unarchives
+`oc-mirror`/`mirror-registry` from that bundled copy. `helm` isn't used by any role
+in this repo — it's staged purely so the application teams have it available as a
+day-2 tool once the bastion has no other way to fetch it. `rclone` **is** used by
+this repo's own `export_backup_from_noobaa`/`push_backup_to_internal_target` —
+confirmed live gap, those two roles used to download it directly on the bastion,
+which doesn't have an internet route either (see `unpack_bastion_bundle`'s README
+for where both land). See `docs/architectural-decisions.md` #1.
 
 Runs with `--v2`: `oc-mirror --v1` is deprecated (every v1 run printed its own
 warning: "oc-mirror v1 is deprecated ... will be removed in a future release") and,
@@ -226,6 +232,14 @@ non-operator image references mirrored alongside the operator catalogs — rende
 into `imageset-config.yaml`'s `additionalImages` list verbatim. Use this for images a
 feature role pulls directly (not via an operator Subscription/bundle) that
 `oc-mirror`'s operator-catalog mirroring wouldn't otherwise catch.
+
+`oc_mirror_operator_packages` also carries a final block of 6 operators
+(`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
+`kubernetes-nmstate-operator`, `cincinnati-operator`, `local-storage-operator`,
+`nginx-gateway-fabric`) mirrored purely for the application teams' own OLM use — none
+of this repo's `roles/ocp/configure_*` roles install or consume them, so they have no
+matching `operator_catalog` entry. `nginx-gateway-fabric` pins `catalog: certified`
+since it isn't in `redhat-operators`; the rest use their catalog's default channel.
 
 ### Updating a mirrored operator's channel
 

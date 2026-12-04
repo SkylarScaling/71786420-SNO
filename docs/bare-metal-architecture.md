@@ -151,12 +151,19 @@ credentials `generate_install_config` also merges into `pullSecret` — without 
 nothing on the node can authenticate to pull images from it, which otherwise
 manifests as bootstrapping silently timing out rather than a clear auth error). The
 bastion has no internet route at all (§2), so it can't fetch the
-`mirror-registry`/`oc-mirror`/`openshift-install`/`oc` tool tarballs itself either —
-`stage_mirror_content` downloads all of them on the internet-connected staging host
-under `mirror_installers_dir`, and `package_bastion_bundle`/`unpack_bastion_bundle`
-carry them over inside the bundle the same way they carry the content archive;
-`deploy_mirror_registry` unarchives `mirror-registry`/`oc-mirror` from that bundled
-local copy. The bundle also carries a minimal oc-mirror cache handoff
+`mirror-registry`/`oc-mirror`/`openshift-install`/`oc`/`helm`/`rclone` tool tarballs
+itself either — `stage_mirror_content` downloads all of them on the
+internet-connected staging host under `mirror_installers_dir`, and
+`package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
+the same way they carry the content archive; `deploy_mirror_registry` unarchives
+`mirror-registry`/`oc-mirror` from that bundled local copy, and
+`unpack_bastion_bundle` extracts `openshift-install`/`oc`/`helm`/`rclone` directly
+into `bin_dir`. `helm` isn't used by this automation at all — it's staged purely so
+the application teams have it available as a day-2 tool on the bastion once nothing
+else can fetch it for them. `rclone` **is** used by this repo's own
+`export_backup_from_noobaa`/`push_backup_to_internal_target` (§8) — confirmed live
+gap, those two roles used to download it directly on the bastion itself, which has
+no internet route either. The bundle also carries a minimal oc-mirror cache handoff
 (`release-cache/`) that `deploy_mirror_registry`'s disk-to-mirror push needs for
 `openshift/release`'s per-component images — oc-mirror v2's own archive format never
 includes that content on its own (see `stage_mirror_content`'s README) — and a copy
@@ -266,12 +273,17 @@ this is a true single-node deployment and will not scale out.
 facts for every other role that needs an S3 bucket (Loki, Tempo, the backup export
 relay, and the application itself via its connectors).
 
-**Storage classes**: `configure_lvms` creates two — `vg1` (LVMS's own, `Delete`
-reclaim, immutable) used by Redis, LokiStack, TempoStack, and MCG's own backing PVC;
-and `vg1-retain` (a plain `StorageClass` pointed at the same underlying `vg1` device
-class via topolvm's `topolvm.io/device-class` parameter, `Retain` reclaim), defaulted
-to by `bastion/roles/ocp/configure_mcg`'s backing PVC — that PV-pool backs every S3
-bucket in the cluster (including OADP's own backups) and has no separate durable copy
+**Storage classes**: `configure_lvms` creates two. `vg1` (LVMS's own, cluster-default,
+`Delete` reclaim, immutable) is used by every infra component this repo itself
+provisions today — LokiStack, TempoStack — and is also the class intended for the
+application team's own non-stateful/re-creatable workloads. `vg1-retain` (a plain
+`StorageClass` pointed at the same underlying `vg1` device class via topolvm's
+`topolvm.io/device-class` parameter, `Retain` reclaim, not cluster-default) is
+reserved for the application team's own stateful data they don't want to lose on
+accidental deletion (their own Postgres/CNPG storage, etc.) — confirmed with the
+customer 2026-12-01. The one exception on this repo's own side: `configure_mcg`
+defaults its backing PVC to `vg1-retain`, since that PV-pool backs every S3 bucket in
+the cluster (including OADP's own backups) and has no separate durable copy
 elsewhere, so Retain closes the gap between `configure_oadp_backup`'s backup windows.
 See `configure_lvms`'s README.
 
@@ -280,13 +292,12 @@ See `configure_lvms`'s README.
 - **Application HTTP(S) ingress**: the default OCP Ingress Controller. SNO's single
   node IP serves this role directly — there is no API/Ingress VIP anywhere in this
   repo.
-- **Non-HTTP TCP middleware** (Redis): `bastion/roles/ocp/configure_metallb`
-  provisions an `IPAddressPool` (`metallb_address_pool`, a customer-provided
-  range/CIDR) + `L2Advertisement`, consumed by `configure_redis`'s optional `type:
-  LoadBalancer` Service (`redis_expose_external`, default `false`/ClusterIP) — the
-  only `LoadBalancer` Service this repo itself creates. The application team's own
-  stack (RabbitMQ/Postgres/Keycloak) is free to create its own `LoadBalancer`
-  Services against the same pool if needed, outside this repo's control.
+- **Non-HTTP TCP middleware**: `bastion/roles/ocp/configure_metallb` provisions an
+  `IPAddressPool` (`metallb_address_pool`, a customer-provided range/CIDR) +
+  `L2Advertisement` — this repo doesn't create any `LoadBalancer` Service itself. The
+  application team's own stack (RabbitMQ/Postgres/Keycloak/Redis) is free to create
+  its own `LoadBalancer` Services against the same pool if needed, outside this
+  repo's control.
 - **NIC bonding / switch topology**: `bastion/roles/baremetal/baremetal_generate_agent_iso`
   selects via `sno_network_topology` — `single_switch` (default): one NIC per
   function, no bonding, matching the production default topology. `dual_switch`
@@ -302,7 +313,8 @@ See `configure_lvms`'s README.
 | Capability | Role(s) | Notes |
 |---|---|---|
 | Log storage | `bastion/roles/ocp/configure_lokistack` | Loki, S3-backed via `configure_mcg`. 30-day total retention (`loki_retention_days`), 7-day override on the `application` stream (`loki_hot_retention_days`) as the closest LokiStack approximation of a two-tier hot/total retention requirement — **not real storage tiering**, see the role's README. |
-| Dashboards | `bastion/roles/ocp/configure_grafana` | Datasources wired to LokiStack and (if tracing is enabled) Tempo. |
+| Dashboards | `bastion/roles/ocp/configure_grafana` | Datasources wired to LokiStack, platform Prometheus (via `thanos-querier` + a `cluster-monitoring-view` token), and (if tracing is enabled) Tempo. |
+| Storage dashboard | `bastion/roles/ocp/configure_storage_dashboard` | Custom Grafana dashboard filling the gap left by the OCP Console's Ceph-specific "Storage Cluster" dashboard not populating under standalone-MCG mode (no `CephCluster` exists — see §4 and `configure_mcg`'s README). PVC free-space panel enabled by default; LVM volume-group and NooBaa panels shipped `enabled: false` pending the same metric-name verification as `configure_custom_alerts`' `storage-lvms`/`storage-noobaa` groups. |
 | External SIEM forwarding | `bastion/roles/ocp/configure_log_forwarding` | `ClusterLogForwarder` has two outputs side by side: a `lokiStack` output (`loki_output_enabled`, default `true`) — the production path — and an external syslog output (`log_forward_endpoint`). **The syslog output is a placeholder, not production-ready**: the real external SIEM target and its auth model (token vs. mTLS) aren't finalized, and the RBAC it needs isn't wired up yet (see role README). |
 | Application tracing | `bastion/roles/ocp/configure_opentelemetry` | OpenTelemetry Collector (OTLP receiver) + Tempo, S3-backed via `configure_mcg`. Gives the application an OTLP endpoint to send traces to. |
 | Email alerting | `bastion/roles/ocp/configure_alerting` | Patches the cluster Alertmanager config with an email receiver pointed at a customer-provided SMTP server (`alert_smtp_host`/`alert_email_to`). **Assumes direct network reachability** — same site, not internet; this role doesn't stand up a relay. Known limitation: replaces rather than merges any existing custom Alertmanager config (see role README). |
@@ -310,19 +322,17 @@ See `configure_lvms`'s README.
 
 ## 7. Day 2 application platform
 
-RabbitMQ, Postgres, and Keycloak (and their operators) are deployed and managed by
-the application team's own stack — out of scope for this repo, which only provisions
-the platform (storage, networking, backup, observability, alerting) they run on top
-of. This repo mirrors none of their operators and creates none of their CRs.
-
-| Component | Role | Notes |
-|---|---|---|
-| Cache | `bastion/roles/ocp/configure_redis` | Plain StatefulSet, **no operator** (Redis Enterprise needs separate licensing beyond the Platform Plus entitlement; a community operator wasn't judged necessary) — matches "no current HA needs" and the customer's cost/simplicity priority. |
-
-Defaults to an LVMS-backed PVC and single replica (no HA requirement stated by the
-customer).
+RabbitMQ, Postgres, Keycloak, and Redis (and their operators, where applicable) are
+all deployed and managed by the application team's own stack — out of scope for this
+repo, which only provisions the platform (storage, networking, backup, observability,
+alerting) they run on top of. This repo mirrors none of their operators and creates
+none of their CRs.
 
 ## 8. Backup, DR & external export
+
+See [`backup-and-recovery.md`](backup-and-recovery.md) for the operational runbook
+(concrete commands for routine backup, export, restore, and total-node-loss
+recovery) — this section covers the design, not the step-by-step.
 
 Two independent concerns:
 
@@ -414,6 +424,26 @@ only validates the vars required for whichever mode and target type are active �
 applies no CRs. See `push_backup_to_internal_target`/`push_backup_to_external_target`'s
 READMEs for the full per-type variable list.
 
+**Scheduling it automatically**: `bastion/roles/ocp/configure_scheduled_backup_export`
+runs an in-cluster `CronJob` that SSHes to the bastion and triggers
+`export-backup.yaml` on a schedule, so this doesn't have to stay a manually-triggered
+run. Only `media`/`internal` are supported here — `network`/`both` still require a
+human-initiated run, since automating them would mean giving a cluster workload a
+credential chain that eventually reaches the public internet, which the
+fully-disconnected design above deliberately avoids. See that role's README for the
+SSH-key trust-boundary tradeoff this introduces and how to restrict it.
+
+**Restoring after total node loss**: exporting data off the node only matters if it
+can come back. After total node loss, the re-provisioned cluster's NooBaa/Velero
+`Backup` CRs are gone too — `bastion/playbooks/trigger-restore.yaml` has nothing to
+restore from until the exported data is pulled back in. `bastion/playbooks/
+restore-from-export.yaml` (plus, for `network`/`both`,
+`staging/playbooks/retrieve-backup.yaml` first) reverses each egress path above,
+pulling the data back and uploading it into the re-provisioned cluster's NooBaa so
+Velero can see it again — see `configure_mcg_backup_export`'s README for the full
+restore-path writeup. `media` mode has no automatable pull half here either, same as
+export: physically copy the data from removable media back onto the bastion first.
+
 **Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
 just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
 writes Velero backups to, including stateful-workload PV data captured via kopia.
@@ -498,8 +528,7 @@ to the implementing automation, so gaps are visible rather than assumed covered.
 | Single/dual switch topology, opt-in NIC bonding on the SNO node | `sno_network_topology` in `baremetal_generate_agent_iso` | Built; unverified against real dual-NIC hardware |
 | Customer DNS/NTP | `dns_server`/`ntp_server` inventory vars | Built; DNS record list documented in §9, not automated against the customer's Windows DNS |
 | MetalLB VIP range | `configure_metallb` | Built; for non-HTTP TCP middleware only, not app ingress — confirm this matches customer intent for the range they provided |
-| Redis | `configure_redis` | Built |
-| RabbitMQ, Postgres, Keycloak | — | Out of scope for this repo — deployed and managed by the application team's own stack, see §7 |
+| RabbitMQ, Postgres, Keycloak, Redis | — | Out of scope for this repo — deployed and managed by the application team's own stack, see §7 |
 | Single node, single bastion, single switch | Two-host disconnected topology, §2 | Already-existing design |
 
 ## 13. Open items before first production run

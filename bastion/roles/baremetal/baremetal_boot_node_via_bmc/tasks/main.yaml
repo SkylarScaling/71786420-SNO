@@ -50,6 +50,25 @@
     username: "{{ bmc_username }}"
     password: "{{ bmc_password }}"
 
+# GetSystemInventory, not GetSystemInfo — confirmed live against this hardware's
+# iDRAC firmware: GetSystemInfo's entries come back as a plain list of dicts, but
+# this firmware's GetSystemInventory response nests each entry as a [name, dict]
+# pair instead, hence entries[0][1].PowerState below rather than selectattr().
+- name: "Debug: capture BMC system info"
+  community.general.redfish_info:
+    category: Systems
+    command: GetSystemInventory
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_username }}"
+    password: "{{ bmc_password }}"
+  register: _bmc_system_info_debug
+  when: debug_vars | default(false)
+
+- name: "Debug: show BMC system info"
+  debug:
+    var: _bmc_system_info_debug
+  when: debug_vars | default(false)
+
 # iDRAC needs a few seconds to act on the power command before PowerState reflects
 # it — poll rather than assume the restart already completed by the time the next
 # task runs. default([]) avoids indexing entries[0] directly, which errors instead
@@ -57,16 +76,15 @@
 - name: Wait for the node to report power state On
   community.general.redfish_info:
     category: Systems
-    command: GetSystemInfo
+    command: GetSystemInventory
     resource_id: "{{ bmc_system_resource_id }}"
     baseuri: "{{ bmc_address }}"
     username: "{{ bmc_username }}"
     password: "{{ bmc_password }}"
   register: bmc_system_info
   until: >
-    bmc_system_info.redfish_facts.system.entries | default([])
-      | selectattr('PowerState', 'equalto', 'On')
-      | list | length > 0
+    (bmc_system_info.redfish_facts.system.entries | default([]) | length) > 0
+    and (bmc_system_info.redfish_facts.system.entries[0][1].PowerState | default('')) == 'On'
   retries: 20
   delay: 15
 

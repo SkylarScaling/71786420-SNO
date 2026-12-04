@@ -10,13 +10,13 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: apps/v1
     kind: Deployment
-    namespace: openshift-quay
-    name: quay-operator.v{{ quay_channel | regex_replace('^stable-', '') }}.0
+    namespace: "{{ quay_namespace }}"
+    label_selectors:
+      - "operators.coreos.com/quay-operator.{{ quay_namespace }}"
   register: quay_deploy
   until: quay_deploy.resources | length > 0
   retries: 30
   delay: 20
-  ignore_errors: true   # operator deployment name includes a patch version we can't predict exactly
 
 - name: Create an ObjectBucketClaim backed by ODF/NooBaa for Quay's registry storage
   kubernetes.core.k8s:
@@ -29,7 +29,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: objectbucket.io/v1alpha1
     kind: ObjectBucketClaim
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_status
   until: >
@@ -43,7 +43,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: v1
     kind: ConfigMap
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_configmap
 
@@ -52,7 +52,7 @@
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: v1
     kind: Secret
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     name: "{{ cluster_name }}-quay-storage"
   register: obc_secret
 
@@ -68,28 +68,109 @@
     state: present
     template: quayregistry.yaml.j2
 
-# horizontalpodautoscaler stays unmanaged (no autoscaling) but that alone doesn't pin
-# an exact replica count — the operator's own base Deployment default isn't something
-# this role controls directly. Wait for it to exist, then explicitly scale it, so
-# quay_replicas is the actual source of truth rather than an unused default.
+# Replica count is set via overrides.replicas in quayregistry.yaml.j2, not here — see README.
 - name: Wait for the quay-app Deployment to exist
   kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"
     api_version: apps/v1
     kind: Deployment
-    namespace: openshift-quay
+    namespace: "{{ quay_namespace }}"
     label_selectors:
-      - "quay-component=quay-app"
+      - "quay-component=quay"
   register: quay_app_deploy
   until: quay_app_deploy.resources | length > 0
   retries: 30
   delay: 20
 
-- name: Scale quay-app to quay_replicas
-  kubernetes.core.k8s_scale:
+# quay-component=quay matches multiple Quay-managed resources, not just the Route —
+# confirmed live, quay-component=quay-app-route is the Route-specific label the
+# operator actually sets.
+- name: Wait for the Quay Route to be created
+  kubernetes.core.k8s_info:
     kubeconfig: "{{ sno_kubeconfig }}"
-    api_version: apps/v1
-    kind: Deployment
-    namespace: openshift-quay
-    name: "{{ quay_app_deploy.resources[0].metadata.name }}"
-    replicas: "{{ quay_replicas }}"
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ quay_namespace }}"
+    label_selectors:
+      - "quay-component=quay-app-route"
+  register: quay_route
+  until: >
+    quay_route.resources | length > 0
+    and quay_route.resources[0].status.ingress | default([]) | length > 0
+  retries: 30
+  delay: 15
+
+# Quay's Route uses the default Ingress Controller's cert (route/tls both managed by
+# the operator) — image pulls against its hostname fail trust validation unless
+# clients trust that CA. image.config.openshift.io's additionalTrustedCA is keyed by
+# registry hostname, so this only needs the Ingress CA, not the full node trust store.
+- name: Read the default Ingress Controller's CA bundle
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: v1
+    kind: ConfigMap
+    namespace: openshift-config-managed
+    name: default-ingress-cert
+  register: quay_ingress_ca_configmap
+
+# The bastion's own bootstrap mirror registry (roles/common/deploy_mirror_registry)
+# also needs its CA trusted here, alongside Quay's — additionalTrustedCA only accepts
+# one ConfigMap reference total, so both have to live as separate hostname keys in
+# the SAME ConfigMap, not two separate patches (a second patch would silently replace
+# the first's reference, dropping whichever CA isn't in it — see the caveat below).
+# Re-read directly from the mirror-registry's own persisted install artifact (same
+# path deploy_mirror_registry itself reads, pinned to a stable cert across runs — see
+# that role's README) rather than relying on a fact set during an earlier, separate
+# playbook invocation.
+- name: Read the bastion's own mirror registry root CA
+  slurp:
+    src: "~/quay-install/quay-rootCA/rootCA.pem"
+  register: quay_mirror_registry_ca
+
+- name: Create a ConfigMap trusting the mirror registry and Quay Ingress CAs for image pulls
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: "{{ cluster_name }}-quay-ingress-ca"
+        namespace: openshift-config
+      data:
+        "{{ quay_route.resources[0].status.ingress[0].host }}": "{{ quay_ingress_ca_configmap.resources[0].data['ca-bundle.crt'] }}"
+        # Port must be encoded as ".." not ":" — ConfigMap data keys can't contain a
+        # colon. Per OCP docs for additionalTrustedCA registry-keyed entries; not yet
+        # confirmed against a live cluster — verify pulls from the mirror registry
+        # actually succeed once this is live.
+        "{{ mirror_registry_quay_hostname }}..{{ mirror_registry_quay_port }}": "{{ quay_mirror_registry_ca['content'] | b64decode }}"
+
+# Image is a CRD-backed aggregated-API type, which doesn't support strategic-merge
+# (confirmed live: 415 Unsupported Media Type) — merge_type must be `merge` (RFC 7386).
+- name: Trust the mirror registry and Quay Ingress CAs for image pulls
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: config.openshift.io/v1
+    kind: Image
+    name: cluster
+    definition:
+      spec:
+        additionalTrustedCA:
+          name: "{{ cluster_name }}-quay-ingress-ca"
+    merge_type: merge
+
+- name: Add a ConsoleLink for Quay
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: console.openshift.io/v1
+      kind: ConsoleLink
+      metadata:
+        name: "{{ cluster_name }}-quay"
+      spec:
+        location: ApplicationMenu
+        applicationMenu:
+          section: "{{ console_link_section }}"
+        text: Quay
+        href: "https://{{ quay_route.resources[0].status.ingress[0].host }}"

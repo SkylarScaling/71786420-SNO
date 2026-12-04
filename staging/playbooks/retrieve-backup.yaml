@@ -1,0 +1,17 @@
+---
+# Reverse of receive-backup.yaml — only needed for backup_egress_mode: network/both.
+# Pulls previously-exported backup data back down from the real external target,
+# then packages it for the trip back to the bastion (physically carried or rsynced,
+# same as package_bastion_bundle), where
+# bastion/playbooks/restore-from-export.yaml picks it up.
+- name: Pull exported backup data back from external S3 and package it for the bastion
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tags: [configure_backup_export]
+  tasks:
+    - include_role:
+        name: pull_backup_from_external_target
+
+    - include_role:
+        name: package_bastion_restore_bundle

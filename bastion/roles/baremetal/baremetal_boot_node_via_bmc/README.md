@@ -38,14 +38,22 @@ full-setup run.
 2. `SetOneTimeBoot` (category `Systems`) to `Cd`, with `boot_override_mode` matching
    `bmc_boot_mode` (`Uefi` by default — set `Legacy` if the server's configured boot
    mode doesn't match).
-3. `PowerForceRestart`, then poll `GetSystemInfo` until `PowerState == 'On'`
-   (20 retries × 15s) before handing off. The `until` condition pipes
-   `redfish_facts.system.entries` through `default([])` before filtering —
+3. `PowerForceRestart`, then poll `GetSystemInventory` until `PowerState == 'On'`
+   (20 retries × 15s) before handing off. The `until` condition checks
+   `redfish_facts.system.entries`' length through `default([])` before indexing —
    without it, a poll where that path isn't populated yet (e.g. a transient BMC
    response right after the power command) makes the condition template itself
    raise (`'dict object' has no attribute 'redfish_facts'`), which aborts the task
    immediately instead of retrying. Confirmed live against real iDRAC hardware —
    same failure mode as `wait_for_sno_install`'s `ClusterVersion` wait.
+   **`GetSystemInventory`, not `GetSystemInfo`**: confirmed live as a second firmware
+   variance on this hardware — `GetSystemInfo`'s `entries` come back as a plain list
+   of dicts (hence the original `selectattr('PowerState', ...)` filter), but this
+   firmware's `GetSystemInventory` response nests each entry as a `[name, dict]` pair
+   instead, so the condition indexes `entries[0][1].PowerState` rather than
+   filtering. Set `debug_vars: true` to also capture the raw Redfish response via the
+   `Debug: capture/show BMC system info` tasks if a future firmware variance needs
+   diagnosing the same way.
 
 Agent-based install takes it from there (boots the ISO, applies
 `agent-config.yaml`/`install-config.yaml`, starts the assisted-installer service) —

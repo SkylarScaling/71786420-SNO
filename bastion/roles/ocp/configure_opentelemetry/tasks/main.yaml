@@ -89,13 +89,33 @@
     state: present
     template: tempostack.yaml.j2
 
+- name: Wait for the Tempo gateway to be ready
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ tempo_namespace }}"
+    name: "tempo-{{ tempo_stack_name }}-gateway"
+  register: tempo_gateway
+  until: >
+    tempo_gateway.resources | length > 0
+    and tempo_gateway.resources[0].status.readyReplicas | default(0) | int > 0
+  retries: 30
+  delay: 10
+
+- name: Create Tempo traces RBAC (collector write access, Grafana read role)
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    template: tempo-rbac.yaml.j2
+
 - name: Create OpenTelemetryCollector
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
     state: present
     template: otel-collector.yaml.j2
 
-# Readiness of the TempoStack's own component Deployments (distributor, ingester,
+# Readiness of the TempoStack's other component Deployments (distributor, ingester,
 # compactor, query-frontend) and the Collector Deployment isn't polled here — add a
 # wait on a specific Deployment once its exact generated name is confirmed against a
 # live cluster, same caveat as configure_lokistack.
