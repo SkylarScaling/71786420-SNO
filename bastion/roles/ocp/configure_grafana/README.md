@@ -31,6 +31,11 @@ menu, under `console_link_section` (default `SNO Platform Tools` — same sectio
 `configure_onprem_quay`'s own ConsoleLink uses), pointing at Grafana's Route hostname.
 Polls for the Route's `status.ingress` the same way `configure_onprem_quay` does for
 Quay's, since the Grafana Operator creates it asynchronously after the `Grafana` CR.
+**Confirmed live**: the `Grafana` CR's Route field is `spec.route.spec: {}`, not
+`spec.route.enabled: true` — the latter is silently ignored by the reconciler (no
+`spec` means no Route gets created at all), and the wait task must query the exact
+operator-generated name (`{{ grafana_instance_name }}-route`), not just any Route in
+the namespace.
 
 ## Prometheus datasource: connecting to platform monitoring
 
