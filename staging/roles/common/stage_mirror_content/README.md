@@ -18,6 +18,9 @@ staging host — the first step of the disconnected mirroring pattern.
   below before assuming a failed play means a failed mirror.
 - `bastion_rpm_sync_method`/`bastion_packages`/`bastion_required_repos` live in
   `sync_bastion_rpms` now, not here — see "Bastion RPMs" below.
+- `ocp_mirror_url` derives its `openshift-v<major>` path segment from
+  `openshift_version` itself, not a hardcoded `v4` — this needs no edit when the
+  customer's production deployment moves to OCP 5.0.
 
 ## Full Details:
 
