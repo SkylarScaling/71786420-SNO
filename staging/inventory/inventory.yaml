@@ -58,8 +58,16 @@ all:
     sno_hostname: sno-master-0       # TODO: real hardware's hostname
     sno_interface_name: eno1         # TODO: real hardware's primary NIC device name (e.g. eno17405np1)
 
-    # Pins the install disk on multi-disk hardware. See baremetal_generate_agent_iso's README.
+    # Required for any bare-metal deployment, not just multi-disk hardware — also pins
+    # baremetal_destroy_sno's wipe target. See baremetal_generate_agent_iso's README.
     sno_root_device: ""              # TODO: e.g. /dev/nvme0n1 — confirm on the real server
+
+    # --- Destroy/reset (roles/baremetal/baremetal_destroy_sno) — only needed before a
+    # real teardown, not for normal provisioning. See that role's README "Rescue image
+    # requirements" before relying on this. ---
+    baremetal_rescue_iso_http_url: ""           # TODO: customer-staged rescue/live ISO, served from the same iso_serve_dir as the agent ISO above
+    baremetal_rescue_ssh_user: root             # TODO: confirm against the actual rescue image's allowed login user
+    baremetal_rescue_ssh_private_key_path: "~/.ssh/baremetal_rescue_ed25519"   # TODO: must match a public key baked into the rescue image's authorized_keys
 
     # Single switch (default): leave sno_network_topology unset and ignore the two
     # vars below. Dual switch (opt-in, needs a 2nd NIC + 2nd ToR switch on the SNO

@@ -40,7 +40,7 @@ task at a time.
 | Staging host and bastion both provisioned as RHEL 10, with `rhel-10-for-x86_64-baseos-rpms`/`-appstream-rpms` attached to staging's subscription | Must match exactly — `sync_bastion_rpms` resolves/downloads RPMs on staging for an offline `dnf install` on the bastion (`bastion_packages`/`bastion_required_repos`); a version mismatch installs cleanly on neither host or silently resolves the wrong RPM set — §3 |
 | iDRAC9/10 reachable from the bastion's network, with BMC credentials | `bmc_address`/`bmc_username`/`bmc_password` — §10 |
 | Static IP/gateway/MAC assignments for the SNO node (and the bastion itself) | `rendezvous_ip`, `sno_mac_address`, `default_gateway`, `machine_network_cidr` — this repo consumes these, it doesn't assign them |
-| The SNO node's real hostname, primary NIC device name, and (on multi-disk hardware) target install disk | `sno_hostname`/`sno_interface_name`/`sno_root_device` — role defaults are generic placeholders (`sno-master-0`/`eno1`/unset); confirmed live as a real mismatch when left at those defaults instead of the actual hardware's values — §10 |
+| The SNO node's real hostname, primary NIC device name, and target install disk | `sno_hostname`/`sno_interface_name`/`sno_root_device` — role defaults are generic placeholders (`sno-master-0`/`eno1`/unset); confirmed live as a real mismatch when left at those defaults instead of the actual hardware's values. `sno_root_device` is required for any bare-metal deployment, not just multi-disk hardware — it also pins `baremetal_destroy_sno`'s wipe target, where there's no safe default to guess — §10 |
 | DNS records created against `base_domain` | `mirror.<base_domain>`, `api.`/`api-int.`/`*.apps.<cluster_name>.<base_domain>`, plus app-specific hostnames — full list and purpose in §9 |
 | NTP server reachable from the SNO node/bastion network | `ntp_server` — §9 |
 | SMTP relay reachable from the cluster network | `alert_smtp_host`/`alert_email_to` — `configure_alerting` assumes direct reachability, it doesn't stand up a relay |
@@ -487,10 +487,19 @@ up as above.
 ## 10. Hardware provisioning
 
 `bastion/roles/baremetal/baremetal_boot_node_via_bmc` mounts the agent ISO via BMC virtual
-media and power-cycles the node — implemented against Dell iDRAC9/10 using standard
-Redfish (`community.general.redfish_command`/`redfish_info`), no vendor-specific
-payload beyond the fixed iDRAC resource IDs. **Unverified against real hardware** —
-no live BMC to test against yet; see the role's README before the first real run.
+media and power-cycles the node — implemented and confirmed against real Dell
+iDRAC9/10 hardware (PowerEdge R7725) using standard Redfish
+(`community.general.redfish_command`/`redfish_info`), no vendor-specific payload
+beyond the fixed iDRAC resource IDs and one firmware-variance workaround (see the
+role's README).
+
+`bastion/roles/baremetal/baremetal_destroy_sno` reuses the same virtual-media-mount
+mechanism to boot a customer-supplied rescue image, then wipes `sno_root_device`
+(now a required var for any bare-metal deployment) over SSH before cleaning up local
+install artifacts for a fresh reinstall. **Unverified against real hardware** — see
+that role's README "Known gaps," especially whether the generic `wipefs`/`sgdisk`
+wipe command is sufficient for the real RAID controller's disk presentation, and that
+no reference rescue image has been built/staged yet.
 
 ## 11. Support & lifecycle
 

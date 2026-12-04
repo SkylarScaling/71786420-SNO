@@ -4,6 +4,27 @@
     msg: "Set -e baremetal_destroy_sno_confirm=true to power off and reset the SNO node."
   when: not (baremetal_destroy_sno_confirm | default(false) | bool)
 
+# Destroy can run standalone (not as part of a provisioning play), so it can't rely
+# on baremetal_generate_agent_iso's own fail-fast having already run this run.
+- name: Fail fast if sno_root_device is not set
+  fail:
+    msg: >
+      sno_root_device must be set (staging/inventory/inventory.yaml) — this is the
+      disk baremetal_destroy_sno wipes. No default is safe to guess.
+  when: sno_root_device | default('') == ''
+
+- name: Fail fast if rescue-boot details are not set
+  fail:
+    msg: >
+      baremetal_rescue_iso_http_url, baremetal_rescue_ssh_user, and/or
+      baremetal_rescue_ssh_private_key_path are not set — see this role's README
+      "Rescue image requirements" for what needs to be staged before the disk wipe
+      can run.
+  when: >
+    baremetal_rescue_iso_http_url | default('') == ''
+    or baremetal_rescue_ssh_user | default('') == ''
+    or baremetal_rescue_ssh_private_key_path | default('') == ''
+
 - name: Power off the SNO node via BMC
   community.general.redfish_command:
     category: Systems
@@ -13,15 +34,55 @@
     username: "{{ bmc_username }}"
     password: "{{ bmc_password }}"
 
-# Disk wipe + rescue/live-image boot is still a scaffold — needs real hardware to
-# validate the wipe target/command safely (see README). Fail here rather than guess.
-- name: Fail fast — disk wipe requires real hardware access
-  fail:
-    msg: >
-      baremetal_destroy_sno powers the node off but does not yet wipe the install
-      disk (see README.md) — that step needs real hardware to validate safely.
-      Wipe {{ sno_root_device | default('the install disk') }} manually (or via a
-      rescue/live boot), then re-run provision-sno.yaml.
+# Reuses the same proven virtual-media-mount + power-cycle flow
+# baremetal_boot_node_via_bmc already uses for the agent ISO, just pointed at the
+# rescue image instead. Unverified assumption: ForceRestart also powers the node back
+# on from an Off state on this hardware's firmware — confirmed live for the agent-ISO
+# boot path (which runs from Off the same way on a fresh install), not yet confirmed
+# for this specific destroy flow.
+- name: Boot the rescue image via BMC virtual media
+  include_role:
+    name: baremetal_boot_node_via_bmc
+  vars:
+    iso_http_url: "{{ baremetal_rescue_iso_http_url }}"
+
+# Unverified assumption: the rescue image gets a reachable IP at rendezvous_ip without
+# any help from this role (DHCP on the same network, or a static config baked into the
+# image by the customer) — this repo has no mechanism to inject network config into a
+# rescue boot the way agent-config.yaml does for the real install. See README.
+- name: Wait for the rescue image to boot and accept SSH connections
+  wait_for:
+    host: "{{ rendezvous_ip }}"
+    port: 22
+    timeout: "{{ baremetal_rescue_ssh_wait_timeout }}"
+
+- name: Wipe the install disk over SSH
+  command: >-
+    ssh -i {{ baremetal_rescue_ssh_private_key_path }}
+    -o StrictHostKeyChecking=accept-new
+    -o UserKnownHostsFile=/tmp/known_hosts
+    {{ baremetal_rescue_ssh_user }}@{{ rendezvous_ip }}
+    "{{ baremetal_destroy_sno_wipe_command }}"
+
+- name: Eject the rescue virtual media
+  community.general.redfish_command:
+    category: "{{ bmc_virtual_media_category }}"
+    command: VirtualMediaEject
+    resource_id: "{{ bmc_system_resource_id if bmc_virtual_media_category == 'Systems' else bmc_manager_resource_id }}"
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_username }}"
+    password: "{{ bmc_password }}"
+    virtual_media:
+      image_url: "{{ baremetal_rescue_iso_http_url }}"
+
+- name: Power off the SNO node again, ready for reinstall
+  community.general.redfish_command:
+    category: Systems
+    command: PowerForceOff
+    resource_id: "{{ bmc_system_resource_id }}"
+    baseuri: "{{ bmc_address }}"
+    username: "{{ bmc_username }}"
+    password: "{{ bmc_password }}"
 
 - name: Clean up locally generated install artifacts
   file:

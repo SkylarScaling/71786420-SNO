@@ -57,14 +57,16 @@ explicitly.
 
 ## `rootDeviceHints` (`sno_root_device`)
 
-Unset (`""`) by default; rendered as `rootDeviceHints.deviceName` only when set.
-Without this, the Agent-Based Installer has to pick an install disk on its own,
-which is non-deterministic on multi-disk hardware — confirmed live as a real gap
-against a customer's manually-fixed `agent-config.yaml`, which pinned
-`/dev/nvme0n1` explicitly; the target R7725 hardware has more than one NVMe drive.
-Set `sno_root_device` in `staging/inventory/inventory.yaml` to the real target
-device for any multi-disk server. Leave unset only for genuinely single-disk
-hardware, where there's no ambiguity to begin with.
+**Required** — this role fails fast if it's unset, even on hardware that looks like a
+single apparent disk. Rendered as `rootDeviceHints.deviceName` (see
+`templates/agent-config.yaml.j2`). Without this, the Agent-Based Installer has to pick
+an install disk on its own, which is non-deterministic on multi-disk hardware —
+confirmed live as a real gap against a customer's manually-fixed `agent-config.yaml`,
+which pinned `/dev/nvme0n1` explicitly; the target R7725 hardware has more than one
+NVMe drive. Set `sno_root_device` in `staging/inventory/inventory.yaml` to the real
+target device. Made mandatory (rather than optional for "genuinely single-disk"
+hardware) once `baremetal_destroy_sno` needed the same value as an unambiguous wipe
+target — guessing wrong there is irreversible, so there's no safe default either way.
 
 ## ISO generation is guarded, not re-run unconditionally
 
