@@ -151,17 +151,44 @@ restore from until the exported data is brought back.
 See [`roles/ocp/configure_mcg_backup_export`](../bastion/roles/ocp/configure_mcg_backup_export/README.md)
 for the full design of this reverse relay.
 
-## 6. CNPG-managed Postgres (if the application team runs it)
+## 6. Restoring a CNPG-managed namespace
 
-If the application team runs CloudNativePG-managed Postgres, its data is **not**
-restored through steps 4–5 above. CNPG's own Barman Cloud backup owns that data path
-end-to-end (continuous WAL archiving, true point-in-time recovery) — restore it using
-CNPG's own restore procedure, not Velero. The namespace(s) listed in
-`oadp_backup_cnpg_namespaces` only get a Velero backup of everything *except* the
-Postgres volume (Secrets, ConfigMaps, the CNPG `Cluster` CR itself), for faster
-redeploy, not as a substitute for CNPG's own PITR. See
-[`roles/ocp/configure_oadp_backup`](../bastion/roles/ocp/configure_oadp_backup/README.md)'s
-"CNPG-managed Postgres" section.
+A namespace running CloudNativePG-managed Postgres is backed up and restored through
+the same steps 1–5 above as any other stateful namespace — full objects and PV data,
+one Schedule, one restore flow. It needs one extra flag on restore:
+`trigger_oadp_restore_cnpg_namespaces`, so the cluster-scoped RBAC and Lease CNPG
+depends on get recreated in the restored namespace:
+
+```bash
+ansible-playbook trigger-restore.yaml \
+  -e trigger_oadp_restore_backup_name=<backup-name> \
+  -e '{"trigger_oadp_restore_namespace_mapping": {
+        "<cnpg-namespace-1>": "<cnpg-namespace-1>-restore",
+        "<cnpg-namespace-2>": "<cnpg-namespace-2>-restore"
+      }}' \
+  -e '{"trigger_oadp_restore_cnpg_namespaces": ["<cnpg-namespace-1>", "<cnpg-namespace-2>"]}'
+```
+
+This recreates the `ClusterRoleBinding`s scoped to each restored namespace's
+ServiceAccount, and deletes each restored `Lease` so CNPG recreates it fresh — both
+needed because `includeClusterResources: false` never backs up cluster-scoped
+objects, and a restored Lease still carries the original cluster's owner reference.
+Confirmed against a live rehearsal (2026-12-04). See
+[`roles/ocp/trigger_oadp_restore`](../bastion/roles/ocp/trigger_oadp_restore/README.md)'s
+"CNPG post-restore fixups" section for exactly what runs and its one remaining
+unverified assumption (`cnpg-manager`/`cnpg-scc-role` as shared ClusterRoles across
+every CNPG-managed namespace) — not yet confirmed against more than one CNPG
+database.
+
+Confirm each namespace's `Cluster` reconciles and data is intact — this role only
+confirms the ClusterRoleBinding/Lease objects were (re)created, not application
+health:
+```bash
+for ns in <cnpg-namespace-1> <cnpg-namespace-2>; do
+  oc get cluster -n "${ns}-restore"
+  oc get pods -n "${ns}-restore"
+done
+```
 
 ## Known limitations
 

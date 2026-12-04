@@ -14,15 +14,18 @@ default (see "Backup scope" below).
   don't pre-create it separately.
 - Default scope is `oadp_backup_scope: stateful` — only `oadp_backup_stateful_namespaces`
   (default `[]`, since this repo doesn't deploy the app team's stack itself) get
-  backed up. Full-platform backup (`oadp_backup_scope: platform`) is available but
-  opt-in, not the recommended steady state — see "Backup scope" below.
-- If the app team runs CloudNativePG (CNPG)-managed Postgres, list that namespace in
-  `oadp_backup_cnpg_namespaces`, not `oadp_backup_stateful_namespaces` — see "CNPG-
-  managed Postgres" below for why its PV data needs different handling.
+  backed up, in full (objects + PV data) — there's no reduced/partial schedule for any
+  namespace, including ones running CloudNativePG (CNPG)-managed Postgres. Full-platform
+  backup (`oadp_backup_scope: platform`) is available but opt-in, not the recommended
+  steady state — see "Backup scope" below.
 - For data to actually leave the node, pair this with
   `roles/ocp/configure_mcg_backup_export`'s offsite-export relay — this role only
   writes backups into the in-cluster NooBaa bucket, it doesn't export them.
-- DR restore rehearsal is not automated — see "Not yet included" below.
+- DR restore rehearsal is not automated — see "Not yet included" below. Restoring a
+  namespace that runs CNPG-managed Postgres also needs
+  `trigger_oadp_restore_cnpg_namespaces` set on `roles/ocp/trigger_oadp_restore` — see
+  [`docs/backup-and-recovery.md`](../../../../docs/backup-and-recovery.md)'s "CNPG DR
+  rehearsal" section.
 
 ## Full Details:
 
@@ -116,24 +119,14 @@ recommended steady-state default now that stateful-only scope exists.
 
 ## CNPG-managed Postgres
 
-CloudNativePG's own Barman Cloud backup already owns the Postgres PV data path with
-continuous WAL archiving, giving true point-in-time recovery — a second, uncoordinated
-Velero/kopia snapshot of the same live PGDATA volume is redundant at best and, absent
-any coordination with CNPG's own checkpoint/WAL state, not guaranteed to be
-application-consistent at worst. So `oadp_backup_cnpg_namespaces` gets its own
-`Schedule` (`cnpg-schedule.yaml.j2`, `{{ oadp_backup_schedule_name }}-cnpg`) with
-`snapshotVolumes`/`defaultVolumesToFsBackup: false` — it backs up everything else in
-the namespace (Secrets, ConfigMaps, the CNPG `Cluster` CR itself) for faster redeploy,
-but never touches the Postgres PV. `schedule.yaml.j2`'s normal stateful Schedule also
-excludes any namespace listed here, so the same PV can't end up double-backed-up by
-both.
-
-This implies an ask of the application team, not something this role can configure on
-their behalf (this repo doesn't deploy or manage CNPG — see CLAUDE.md): point CNPG's
-own Barman Cloud target at the same in-cluster NooBaa endpoint this role already uses,
-then hand us that bucket name so it can be added to `export_backup_from_noobaa`'s
-`backup_export_buckets` list — otherwise CNPG's PITR backups exist in-cluster but
-never leave the node, defeating the point of the offsite-export relay.
+A namespace running CloudNativePG-managed Postgres is backed up the same way as any
+other `oadp_backup_stateful_namespaces` entry — full objects and PV data via the one
+`Schedule`, no separate schedule or exclusion. Restoring it needs one extra step
+beyond a normal namespace: pass it to `trigger_oadp_restore_cnpg_namespaces` on
+`roles/ocp/trigger_oadp_restore` so the cluster-scoped RBAC and Lease that CNPG needs
+get recreated — see that role's README and
+[`docs/backup-and-recovery.md`](../../../../docs/backup-and-recovery.md)'s "CNPG DR
+rehearsal" section.
 
 ## Triggering an ad-hoc backup or restore
 
@@ -143,4 +136,8 @@ one-off backup immediately, instead of waiting for the daily `Schedule`.
 from a named backup — use `trigger_oadp_restore_namespace_mapping` for a DR rehearsal
 that doesn't overwrite a still-live namespace. Neither role verifies application
 health after restoring — only Velero's own reported phase; confirm the application
-actually comes back correctly yourself.
+actually comes back correctly yourself. For a CNPG-managed namespace, pass
+`trigger_oadp_restore_cnpg_namespaces` to `trigger_oadp_restore` so it also handles
+the CNPG-specific restore gotchas — see
+[`docs/backup-and-recovery.md`](../../../../docs/backup-and-recovery.md)'s "CNPG DR
+rehearsal" section.

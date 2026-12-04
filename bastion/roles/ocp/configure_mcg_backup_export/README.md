@@ -86,9 +86,10 @@ node — `bastion/playbooks/trigger-restore.yaml` has nothing to restore from un
 exported data is pulled back in. `bastion/playbooks/restore-from-export.yaml` (plus,
 for `network`/`both`, `staging/playbooks/retrieve-backup.yaml` first) reverses each
 egress path above and uploads the data back into the re-provisioned cluster's NooBaa,
-making it visible to Velero again. See `roles/common/import_backup_to_noobaa`'s
-README for what happens after the upload, and `roles/ocp/configure_oadp_backup`'s
-README for why CNPG-managed Postgres data isn't part of this path.
+making it visible to Velero again — including any CNPG-managed Postgres data, backed
+up in full the same as every other stateful namespace (see
+`roles/ocp/configure_oadp_backup`'s README). See
+`roles/common/import_backup_to_noobaa`'s README for what happens after the upload.
 
 ## Per-environment target variables
 

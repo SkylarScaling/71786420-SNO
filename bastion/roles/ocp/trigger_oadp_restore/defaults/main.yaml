@@ -18,3 +18,14 @@ trigger_oadp_restore_namespace_mapping: {}
 # How long to wait for the triggered restore to finish before giving up.
 trigger_oadp_restore_wait_retries: 60
 trigger_oadp_restore_wait_delay: 10
+
+# Source namespace(s) being restored that are CNPG-managed — set this to apply CNPG's
+# post-restore fixups automatically. See README "CNPG post-restore fixups".
+trigger_oadp_restore_cnpg_namespaces: []
+
+# ClusterRoles/ServiceAccount to rebind per restored CNPG namespace. Assumed shared
+# across every CNPG namespace — unverified at scale, see README.
+trigger_oadp_restore_cnpg_clusterroles:
+  - cnpg-manager
+  - cnpg-scc-role
+trigger_oadp_restore_cnpg_serviceaccount: cnpg-manager

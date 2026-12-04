@@ -24,29 +24,16 @@ oadp_backup_ttl: "720h0m0s"              # 30 days
 # Available for a one-off full-state snapshot, not the recommended steady state.
 oadp_backup_scope: stateful
 
-# Namespaces with real stateful data IaC can't regenerate. Empty by default — this
-# repo doesn't deploy RabbitMQ/Postgres/Keycloak itself (the application team's own
-# stack does), so it doesn't know which namespace(s) hold their data. Add them
-# per-environment once known. Deliberately exclude openshift-storage: NooBaa's own
-# PV-pool PVC backs the backup bucket itself, so snapshotting it via Velero/kopia
-# would be circular — NooBaa's object data is handled by the offsite-export relay
-# instead (roles/common/export_backup_from_noobaa), not by this role.
+# Namespaces with real stateful data IaC can't regenerate — every one of them gets a
+# full backup (objects + PV data), including any that run CloudNativePG-managed
+# Postgres; there's no reduced/partial schedule for any namespace listed here. Empty
+# by default — this repo doesn't deploy the application team's stack itself, so it
+# doesn't know which namespace(s) hold their data. Add them per-environment once
+# known. Deliberately exclude openshift-storage: NooBaa's own PV-pool PVC backs the
+# backup bucket itself, so snapshotting it via Velero/kopia would be circular —
+# NooBaa's object data is handled by the offsite-export relay instead
+# (roles/common/export_backup_from_noobaa), not by this role.
 oadp_backup_stateful_namespaces: []
-
-# Namespaces where the application team runs CloudNativePG (CNPG)-managed Postgres.
-# This repo doesn't deploy CNPG itself (see CLAUDE.md), but CNPG's own Barman Cloud
-# backup already owns that Postgres data path with WAL archiving/PITR — a second,
-# uncoordinated Velero/kopia snapshot of the same live PGDATA volume is both
-# redundant and less safe (no guarantee of application consistency). So namespaces
-# listed here get their own Schedule (cnpg-schedule.yaml.j2) that backs up
-# everything EXCEPT PV data (defaultVolumesToFsBackup/snapshotVolumes: false) —
-# Secrets/ConfigMaps/the CNPG Cluster CR itself, for faster redeploy, not PITR.
-# See README "CNPG-managed Postgres" for the ask this implies of the app team
-# (point CNPG's Barman target at NooBaa, hand us the bucket name to export). Also
-# fine to list a namespace in oadp_backup_stateful_namespaces by mistake — the
-# regular stateful Schedule excludes anything listed here too (schedule.yaml.j2),
-# so the two lists can't double-backup the same PV.
-oadp_backup_cnpg_namespaces: []
 
 # Only used when oadp_backup_scope: platform.
 oadp_backup_excluded_namespaces:
