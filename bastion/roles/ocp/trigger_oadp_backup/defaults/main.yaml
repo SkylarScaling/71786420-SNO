@@ -8,7 +8,9 @@ oadp_backup_excluded_namespaces:
   - openshift-adp
 oadp_backup_ttl: "720h0m0s"
 
-trigger_oadp_backup_name: "manual-backup-{{ ansible_date_time.iso8601_basic_short }}"
+# Confirmed live: iso8601_basic_short's uppercase "T" separator isn't valid in a
+# Kubernetes resource name (RFC 1123) — lowercased and swapped for a hyphen.
+trigger_oadp_backup_name: "manual-backup-{{ (ansible_date_time.iso8601_basic_short | lower | regex_replace('t', '-')) }}"
 
 # How long to wait for the triggered backup to finish before giving up.
 trigger_oadp_backup_wait_retries: 60
