@@ -38,6 +38,10 @@ mirroring, OADP backup/DR storage isolation).
 [`docs/backup-and-recovery.md`](docs/backup-and-recovery.md) is the operational
 runbook for backup, export, and restore — concrete commands, not design rationale.
 
+[`docs/cluster-upgrades.md`](docs/cluster-upgrades.md) is the operational runbook for
+OCP version and operator upgrades — same concrete-commands style as the backup
+runbook.
+
 ## Status
 
 Implemented using the Agent-Based Installer pattern against the target production

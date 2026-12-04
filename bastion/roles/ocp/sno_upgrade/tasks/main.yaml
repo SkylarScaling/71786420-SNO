@@ -1,10 +1,32 @@
 ---
-- name: Require explicit upgrade target
+- name: Refuse to run unless explicitly confirmed
   fail:
-    msg: "Set -e sno_upgrade_channel=... -e sno_upgrade_target_version=..."
-  when: sno_upgrade_channel is not defined or sno_upgrade_target_version is not defined
+    msg: "Set -e sno_upgrade_confirm=true to upgrade the cluster to openshift_version={{ openshift_version }}."
+  when: not (sno_upgrade_confirm | default(false) | bool)
 
-- name: Acknowledge admin gate if required for the target version
+- name: Resolve the target release image
+  block:
+    - name: Read the mirrored release image digest for the current openshift_version
+      set_fact:
+        _sno_upgrade_release_line: "{{ lookup('file', mirror_installers_dir + '/release-image.txt') }}"
+
+    - name: Fail fast if the recorded release digest doesn't match openshift_version
+      fail:
+        msg: >
+          {{ mirror_installers_dir }}/release-image.txt was recorded for
+          {{ _sno_upgrade_release_line.split(' ')[0] }}, not the currently-set
+          openshift_version ({{ openshift_version }}). Bump openshift_version in
+          staging/inventory/inventory.yaml to the upgrade target, re-run
+          staging/playbooks/stage-and-package.yaml, then
+          bastion/playbooks/mirror-refresh.yaml, before retrying this upgrade.
+      when: _sno_upgrade_release_line.split(' ')[0] != openshift_version
+
+    - name: Use the mirrored release image digest
+      set_fact:
+        sno_upgrade_target_image: "{{ _sno_upgrade_release_line.split(' ')[1] }}"
+  when: sno_upgrade_target_image | default('') == ''
+
+- name: Acknowledge admin gates required for the target version
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
     state: patched
@@ -14,8 +36,8 @@
     namespace: openshift-config
     definition:
       data:
-        "ack-{{ sno_upgrade_ack_key }}": "true"
-  when: sno_upgrade_ack_key is defined
+        "ack-{{ item }}": "true"
+  loop: "{{ sno_upgrade_ack_keys }}"
 
 - name: Switch to the target update channel
   kubernetes.core.k8s:
@@ -28,6 +50,10 @@
       spec:
         channel: "{{ sno_upgrade_channel }}"
 
+# image (not just version) is required: this cluster has no route to the public
+# update graph (confirmed live — see stage_mirror_content's graph lookup), so the CVO
+# can't resolve a bare version string to a payload on its own. Pinning the exact
+# digest resolved on staging bypasses that lookup entirely.
 - name: Trigger the upgrade
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"
@@ -38,8 +64,9 @@
     definition:
       spec:
         desiredUpdate:
-          version: "{{ sno_upgrade_target_version }}"
-          force: false
+          version: "{{ openshift_version }}"
+          image: "{{ sno_upgrade_target_image }}"
+          force: "{{ sno_upgrade_force }}"
 
 - name: Wait for the upgrade to complete (single node, so this is also the downtime window)
   kubernetes.core.k8s_info:
@@ -50,7 +77,7 @@
   register: cv_status
   until: >
     cv_status.resources[0].status.history[0].state == 'Completed'
-    and cv_status.resources[0].status.history[0].version == sno_upgrade_target_version
+    and cv_status.resources[0].status.history[0].version == openshift_version
   retries: 90
   delay: 60
 

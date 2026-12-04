@@ -83,6 +83,34 @@
     dest: "{{ mirror_installers_dir }}/openshift-client-linux.tar.gz"
     mode: '0644'
 
+# sno_upgrade needs this: a fully disconnected cluster has no route to the public
+# update graph, so ClusterVersion can't resolve a bare version string to an image
+# itself — the exact release image digest has to be looked up here, where there IS
+# internet access, and carried to the bastion like every other install-time binary.
+# See sno_upgrade's README "Resolving the release image digest".
+- name: Resolve this release's exact image digest from the public update graph
+  uri:
+    url: "https://api.openshift.com/api/upgrades_info/v1/graph?channel=stable-{{ openshift_version.split('.')[:2] | join('.') }}&arch=amd64"
+    return_content: true
+  register: _release_graph
+
+- name: Fail fast if openshift_version isn't in that channel's graph yet
+  fail:
+    msg: >
+      {{ openshift_version }} was not found in channel
+      stable-{{ openshift_version.split('.')[:2] | join('.') }}'s update graph. Expected
+      for a version too new to have reached that channel yet (e.g. day-1 of a new
+      release, including the initial OCP 5.0 jump) — see sno_upgrade's README
+      "Resolving the release image digest" for the manual override
+      (sno_upgrade_target_image).
+  when: openshift_version not in (_release_graph.json.nodes | map(attribute='version') | list)
+
+- name: Record the release image digest for sno_upgrade to consume
+  copy:
+    content: "{{ openshift_version }} {{ (_release_graph.json.nodes | selectattr('version', 'equalto', openshift_version) | first).payload }}\n"
+    dest: "{{ mirror_installers_dir }}/release-image.txt"
+    mode: '0644'
+
 # Not used by this automation — staged so the application teams have helm available
 # on the bastion, same disconnected-transfer reasoning as the tools above.
 - name: Download the helm tarball

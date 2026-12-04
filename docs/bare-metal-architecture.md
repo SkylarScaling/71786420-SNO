@@ -504,14 +504,27 @@ no reference rescue image has been built/staged yet.
 ## 11. Support & lifecycle
 
 - **Upgrades**: `bastion/roles/ocp/sno_upgrade`, quarterly or on-demand per the customer's
-  stated cadence. Rollback is via OADP restore, not `oc adm upgrade` rollback — SNO
-  has no second control plane to fail over to. After the upgrade completes, the role
-  runs `oc adm prune images` (`sno_upgrade_prune_images`, default on) to reclaim space
-  from superseded release/operator/machine-os images — this is a disk-constrained
-  single-node cluster on a fixed RAID5 pool, and the upgrade itself doesn't purge
-  anything. The on-cluster Quay registry (`configure_onprem_quay`, application images)
-  has no equivalent GC/retention policy configured yet — see that role's and
-  `sno_upgrade`'s READMEs.
+  stated cadence — concrete runbook in `docs/cluster-upgrades.md`. Single source of
+  the OCP target is `openshift_version`; single source of each operator's target
+  channel is `operator_catalog` (`staging/inventory/inventory.yaml`) — same pattern
+  for both kinds of upgrade: bump the value, re-mirror (`stage-and-package.yaml` then
+  `mirror-refresh.yaml`), then trigger the upgrade. Confirmed-live fix: this cluster
+  is fully disconnected and has no route to the public update graph, so
+  `ClusterVersion` can't resolve a bare version string to an image on its own —
+  `stage_mirror_content` resolves the exact release image digest from the public
+  graph while still on staging (real internet access) and carries it to the bastion,
+  and `sno_upgrade` sets `desiredUpdate.image` directly from that, bypassing the
+  graph-resolution problem entirely. `mirror-refresh.yaml` also re-runs
+  `configure_mirror_catalog_sources` now, not just at initial install — otherwise a
+  re-mirrored operator channel bump would never actually reach OLM's in-cluster
+  `CatalogSource` (confirmed-by-design gap, see that role's README). Rollback is via
+  OADP restore, not `oc adm upgrade` rollback — SNO has no second control plane to
+  fail over to. After the OCP upgrade completes, the role runs `oc adm prune images`
+  (`sno_upgrade_prune_images`, default on) to reclaim space from superseded
+  release/operator/machine-os images — this is a disk-constrained single-node cluster
+  on a fixed RAID5 pool, and the upgrade itself doesn't purge anything. The on-cluster
+  Quay registry (`configure_onprem_quay`, application images) has no equivalent
+  GC/retention policy configured yet — see that role's and `sno_upgrade`'s READMEs.
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind
   `simulate_node_failure_confirm: true`.
 - **Must-gather / support escalation**: not yet automated as a role — customer's

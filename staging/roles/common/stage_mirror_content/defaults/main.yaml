@@ -101,7 +101,9 @@ rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zi
 oc_mirror_operator_packages: >-
   {{
     [
-      'lvms-operator', 'redhat-oadp-operator', 'cluster-logging',
+      { 'name': 'lvms-operator', 'channel': operator_catalog.lvms.channel },
+      { 'name': 'redhat-oadp-operator', 'channel': operator_catalog.oadp.channel },
+      { 'name': 'cluster-logging', 'channel': operator_catalog.logging.channel },
     ]
     +
     [

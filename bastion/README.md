@@ -23,7 +23,7 @@ need to round-trip them through the staging bundle):
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `sno_upgrade_channel`, `sno_upgrade_target_version`, `sno_upgrade_ack_key`, `sno_upgrade_prune_images` | `sno_upgrade` | set per upgrade run |
+| `sno_upgrade_confirm`, `sno_upgrade_channel`, `sno_upgrade_ack_keys`, `sno_upgrade_force`, `sno_upgrade_target_image`, `sno_upgrade_prune_images` | `sno_upgrade` | set per upgrade run — see `docs/cluster-upgrades.md` |
 | `sno_node_name`, `simulate_node_failure_confirm` | `simulate_node_failure` | destructive drill guard |
 | `bastion_bundle_dir` | `unpack_bastion_bundle` | where the extracted bundle landed (default `~/sno-deploy`) |
 | `staging_transfer_method`, `staging_transfer_host`/`_user`/`_ssh_key`/`_dest_dir` | `package_staging_bundle` | `media` (default, physical transfer) or `rsync` (opt-in network push), for the backup-export relay back to staging |
@@ -41,9 +41,10 @@ ansible-playbook full-bastion-setup.yaml -i ../inventory/inventory.yaml
 # registry, generates the agent ISO, boots the node via BMC, then installs)
 ansible-playbook provision-sno.yaml -i ../inventory/inventory.yaml
 
-# Upgrade drill
+# Upgrade to whatever openshift_version is currently set to (bump it, re-mirror,
+# then run this — see docs/cluster-upgrades.md)
 ansible-playbook upgrade-sno.yaml -i ../inventory/inventory.yaml \
-  -e sno_upgrade_channel=stable-4.19 -e sno_upgrade_target_version=4.19.4
+  -e sno_upgrade_confirm=true
 
 # Node failure/recovery drill (destructive — single node)
 ansible-playbook simulate-node-failure.yaml -i ../inventory/inventory.yaml \
