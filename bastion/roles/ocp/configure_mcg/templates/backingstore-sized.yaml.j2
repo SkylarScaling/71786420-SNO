@@ -11,3 +11,8 @@ spec:
     resources:
       requests:
         storage: {{ mcg_backing_pvc_size }}
+        memory: "{{ mcg_backing_store_memory_request }}"
+        cpu: "{{ mcg_backing_store_cpu_request }}"
+      limits:
+        memory: "{{ mcg_backing_store_memory_limit }}"
+        cpu: "{{ mcg_backing_store_cpu_limit }}"
