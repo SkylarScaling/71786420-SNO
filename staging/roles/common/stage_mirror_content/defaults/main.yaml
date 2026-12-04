@@ -22,7 +22,13 @@ release_cache_repo_names:
   - release-images
 
 bin_dir: "~/.local/bin"
-ocp_mirror_url: "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/{{ openshift_version }}"
+# mirror.openshift.com's current structure is
+# pub/openshift-v<major>/<arch>/clients/ocp/<version>/ — x86_64 only, matching this
+# repo's hardware/AWS instance type scope everywhere else. The openshift-v<major>
+# segment is derived from openshift_version, not hardcoded to v4: the customer's
+# initial production deployment is expected to target OCP 5.0, and this needs to
+# resolve to openshift-v5 then without an edit here.
+ocp_mirror_url: "https://mirror.openshift.com/pub/openshift-v{{ openshift_version.split('.')[0] }}/x86_64/clients/ocp/{{ openshift_version }}"
 
 # oc-mirror/mirror-registry tarballs land here so package_bastion_bundle can carry
 # them to the bastion — it has no internet route to fetch them itself. Same default
@@ -80,6 +86,18 @@ rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zi
 # being mirrored, so a catalog-side default move alone broke mirroring outright.
 # `defaultChannel` only needs to be one of the kept channels, not the catalog's
 # actual default.
+#
+# The 6-entry block below (cluster-observability-operator through
+# nginx-gateway-fabric) is mirrored for the application teams' own use via OLM — none
+# of this repo's own roles install or manage these operators, so there's no
+# corresponding roles/ocp/configure_* consuming them. Default (catalog-default)
+# channel for all but nginx-gateway-fabric, which isn't in redhat-operators.
+#
+# Confirmed live: a `#` comment INSIDE the `>-` block scalar below is not a YAML
+# comment — it's literal text in the rendered string, and Jinja then chokes on it
+# ("unexpected char '#'") once that string is evaluated as a `{{ }}` expression. Any
+# explanation for a specific entry belongs up here, outside the block scalar, not
+# inline within it.
 oc_mirror_operator_packages: >-
   {{
     [
@@ -106,10 +124,6 @@ oc_mirror_operator_packages: >-
       { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
     ]
     +
-    # Mirrored for the application teams' own use via OLM — none of this repo's own
-    # roles install or manage these operators, so there's no corresponding
-    # roles/ocp/configure_* consuming them. Default (catalog-default) channel for
-    # all but nginx-gateway-fabric, which isn't in redhat-operators.
     [
       { 'name': 'cluster-observability-operator' },
       { 'name': 'openshift-custom-metrics-autoscaler-operator' },
@@ -118,7 +132,16 @@ oc_mirror_operator_packages: >-
       { 'name': 'local-storage-operator' },
       { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
     ]
+    +
+    oc_mirror_operator_packages_extra
   }}
+
+# Additional operator packages to mirror, on top of the baked-in list above — set in
+# staging/inventory/inventory.yaml's vars block instead of overriding the whole
+# oc_mirror_operator_packages expression just to add one entry. Same shape as the
+# built-in list: a bare string, or a {name, channel} (optionally {catalog}) dict to
+# pin a non-default channel/catalog.
+oc_mirror_operator_packages_extra: []
 
 # Plain (non-operator) images mirrored alongside the operator catalogs above —
 # rendered into imageset-config.yaml's additionalImages list verbatim, one `name:`
