@@ -61,7 +61,9 @@ mirror:
 {% if pkg.channel is defined %}
           defaultChannel: {{ pkg.channel }}
           channels:
-            - name: {{ pkg.channel }}
+{% for ch in (pkg.channels | default([pkg.channel])) %}
+            - name: {{ ch }}
+{% endfor %}
 {% endif %}
 {% else %}
         - name: {{ pkg }}

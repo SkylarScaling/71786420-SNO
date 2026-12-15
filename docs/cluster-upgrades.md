@@ -145,6 +145,26 @@ oc get subscription <name> -n <namespace> -o jsonpath='{.spec.channel}'
 oc get csv -n <namespace>
 ```
 
+#### Operators that can't skip channels
+
+OLM won't move a Subscription across a minor it has no upgrade path over, and doesn't
+report an error — the version just doesn't change. When a bump crosses more than the
+operator supports in one step, list the intermediate channels in
+`operator_catalog.<key>.upgrade_path`; they are mirrored and applied in order, and the
+run fails before changing anything if one is missing.
+
+| Operator (`operator_catalog` key) | Per step | Notes |
+|---|---|---|
+| Quay (`quay`) | 1 minor | waits for the `QuayRegistry` after each step |
+| ODF (`odf`) | 1 minor | all sub-packages follow the same path; bump together with the OCP hop |
+| LVMS (`lvms`) | 1 minor (assumed) | channels track OCP minors; bump together with the OCP hop |
+| Loki + Logging (`logging`, `loki`) | up to 2 minors | one shared `logging.upgrade_path`; both channels must match; Loki is moved first, then Logging, at each step |
+
+For an OCP multi-hop (§1), bump ODF and LVMS one minor with each OCP hop rather than
+all at once at the end. Operators with a single channel (OADP, OTel, Tempo, MetalLB,
+Grafana, the application-team operators) need none of this. See
+[`roles/common/upgrade_operator_channels`](../bastion/roles/common/upgrade_operator_channels/README.md).
+
 ### Adding a new operator (not just bumping a channel)
 
 This applies equally whether the operator is being added at first install or bolted

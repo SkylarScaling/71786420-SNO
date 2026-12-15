@@ -3,3 +3,7 @@
 # "each role declares the vars it needs, literals kept in sync" pattern already used
 # throughout bastion/roles/common for this value.
 mirror_archive_dir: /opt/mirror-content/archive
+
+# Interval OLM re-checks each mirrored index image for a re-pushed tag, unless the
+# oc-mirror-generated CatalogSource already sets its own updateStrategy.
+catalog_source_poll_interval: 30m

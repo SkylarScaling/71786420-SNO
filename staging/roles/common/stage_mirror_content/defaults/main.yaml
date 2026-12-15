@@ -83,29 +83,29 @@ rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zi
 oc_mirror_operator_packages: >-
   {{
     [
-      { 'name': 'lvms-operator', 'channel': operator_catalog.lvms.channel },
+      { 'name': 'lvms-operator', 'channel': operator_catalog.lvms.channel, 'channels': (operator_catalog.lvms.upgrade_path | default([])) + [operator_catalog.lvms.channel] },
       { 'name': 'redhat-oadp-operator', 'channel': operator_catalog.oadp.channel },
-      { 'name': 'cluster-logging', 'channel': operator_catalog.logging.channel },
+      { 'name': 'cluster-logging', 'channel': operator_catalog.logging.channel, 'channels': (operator_catalog.logging.upgrade_path | default([])) + [operator_catalog.logging.channel] },
     ]
     +
     [
-      { 'name': 'odf-operator', 'channel': operator_catalog.odf.channel },
+      { 'name': 'odf-operator', 'channel': operator_catalog.odf.channel, 'channels': (operator_catalog.odf.upgrade_path | default([])) + [operator_catalog.odf.channel] },
     ]
     +
     (
       odf_sub_packages
       | map('community.general.dict_kv', 'name')
-      | map('combine', { 'channel': operator_catalog.odf.channel })
+      | map('combine', { 'channel': operator_catalog.odf.channel, 'channels': (operator_catalog.odf.upgrade_path | default([])) + [operator_catalog.odf.channel] })
       | list
     )
     +
     [
-      { 'name': 'loki-operator', 'channel': operator_catalog.loki.channel },
+      { 'name': 'loki-operator', 'channel': operator_catalog.loki.channel, 'channels': (operator_catalog.logging.upgrade_path | default([])) + [operator_catalog.loki.channel] },
       { 'name': 'grafana-operator', 'catalog': operator_catalog.grafana.catalog, 'channel': operator_catalog.grafana.channel },
       { 'name': 'opentelemetry-product', 'channel': operator_catalog.opentelemetry.channel },
       { 'name': 'tempo-product', 'channel': operator_catalog.tempo.channel },
       { 'name': 'metallb-operator', 'channel': operator_catalog.metallb.channel },
-      { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
+      { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel, 'channels': (operator_catalog.quay.upgrade_path | default([])) + [operator_catalog.quay.channel] },
     ]
     +
     [

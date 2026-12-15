@@ -66,6 +66,16 @@ every time, right after `deploy_mirror_registry`, so a re-mirror always reaches 
 cluster. See `docs/cluster-upgrades.md` for the full operator-upgrade procedure this
 is part of.
 
+## Refreshing catalog content
+
+Re-applying a CatalogSource whose spec hasn't changed does not make OLM re-read a
+re-pushed index image, so after applying them this role deletes the catalog pods (OLM
+recreates and re-pulls them) and waits for each CatalogSource to report `READY`. It also
+keeps the `updateStrategy` from oc-mirror's generated manifest, defaulting to
+`registryPoll` every `catalog_source_poll_interval` (30m) if there is none. Found when
+an operator channel bump left the Subscription updated but the operator not upgraded.
+Verify with `oc get packagemanifest <name> -o jsonpath='{.status.channels[*].name}'`.
+
 ## IDMS/ITMS naming and conflicts with customer-managed objects
 
 The IDMS/ITMS objects this role applies always come from the same two generated

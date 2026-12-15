@@ -1,4 +1,20 @@
 ---
+# Quay only upgrades one minor at a time; this steps an existing Subscription through
+# quay_upgrade_path first (no-op on a fresh install).
+- name: Locate the QuayRegistry wait used after each upgrade step
+  set_fact:
+    _quay_registry_wait_tasks: "{{ role_path }}/tasks/_wait_quay_registry.yml"
+
+- name: Step the Quay operator through its upgrade channels
+  include_role:
+    name: upgrade_operator_channels
+  vars:
+    uoc_name: quay-operator
+    uoc_namespace: "{{ quay_namespace }}"
+    uoc_target_channel: "{{ quay_channel }}"
+    uoc_upgrade_path: "{{ quay_upgrade_path }}"
+    uoc_post_hop_tasks: "{{ _quay_registry_wait_tasks }}"
+
 - name: Install Quay operator (namespace, operator group, subscription)
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

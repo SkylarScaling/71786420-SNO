@@ -1,0 +1,58 @@
+---
+# Steps an existing Subscription through uoc_upgrade_path + uoc_target_channel, so an
+# upgrade across several minors never skips one OLM has no path over. No-op on a fresh
+# install (the feature role applies the target channel itself afterwards).
+- name: "Read the existing {{ uoc_name }} Subscription, if any"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ uoc_namespace }}"
+    name: "{{ uoc_name }}"
+  register: _uoc_existing
+
+- name: "Step {{ uoc_name }} through its upgrade channels"
+  when: _uoc_existing.resources | length > 0
+  block:
+    - name: Work out the installed minor and the channels to apply
+      vars:
+        _csv: "{{ _uoc_existing.resources[0].status.installedCSV | default('') }}"
+        _found: "{{ _csv | regex_findall('\\.v[0-9]+\\.([0-9]+)\\.') }}"
+        _installed: "{{ _found[0] | int if _found else -1 }}"
+      set_fact:
+        _uoc_installed_minor: "{{ _installed }}"
+        _uoc_hops: >-
+          {%- set ns = namespace(h=[]) -%}
+          {%- for c in uoc_upgrade_path + [uoc_target_channel] -%}
+          {%- set m = c | regex_findall('-[0-9]+\.([0-9]+)$') -%}
+          {%- if not m or m[0] | int > (_installed | int) -%}{%- set ns.h = ns.h + [c] -%}{%- endif -%}
+          {%- endfor -%}
+          {{ ns.h if ns.h else [uoc_target_channel] }}
+
+    - name: Fail before changing anything if a step would be too large
+      vars:
+        _minors: "{{ _uoc_hops | map('regex_findall', '-[0-9]+\\.([0-9]+)$') | select | map('first') | map('int') | list }}"
+        _prefix: "{{ uoc_target_channel | regex_replace('^(.*-[0-9]+)\\.[0-9]+$', '\\1') }}"
+        _gaps: >-
+          {%- set ns = namespace(prev=(_uoc_installed_minor | int), bad=[]) -%}
+          {%- for m in _minors -%}
+          {%- if m - ns.prev > (uoc_max_minor_step | int) -%}{%- set ns.bad = ns.bad + [(ns.prev | string) ~ ' -> ' ~ (m | string)] -%}{%- endif -%}
+          {%- set ns.prev = m -%}
+          {%- endfor -%}
+          {{ ns.bad }}
+      fail:
+        msg: >-
+          {{ uoc_name }} can only move {{ uoc_max_minor_step }} minor(s) per step, but
+          installed minor {{ _uoc_installed_minor }} to {{ uoc_target_channel }} goes through
+          {{ _uoc_hops }} (too-large steps: {{ _gaps }}). Add intermediate
+          {{ _prefix }}.N channels to operator_catalog upgrade_path in
+          staging/inventory/inventory.yaml, re-stage, copy the bundle over, and re-run.
+      when:
+        - (_uoc_installed_minor | int) >= 0
+        - _gaps | length > 0
+
+    - name: "Apply each {{ uoc_name }} channel in turn"
+      include_tasks: _hop.yml
+      loop: "{{ _uoc_hops }}"
+      loop_control:
+        loop_var: uoc_hop_channel

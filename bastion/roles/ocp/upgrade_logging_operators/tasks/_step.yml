@@ -1,0 +1,18 @@
+---
+- name: "Move the Loki Operator to {{ _logging_step_channel }}"
+  include_role:
+    name: upgrade_operator_channels
+  vars:
+    uoc_name: loki-operator
+    uoc_namespace: "{{ loki_operator_namespace | default('openshift-operators-redhat') }}"
+    uoc_target_channel: "{{ _logging_step_channel }}"
+    uoc_max_minor_step: 2
+
+- name: "Move the Cluster Logging operator to {{ _logging_step_channel }}"
+  include_role:
+    name: upgrade_operator_channels
+  vars:
+    uoc_name: cluster-logging
+    uoc_namespace: openshift-logging
+    uoc_target_channel: "{{ _logging_step_channel }}"
+    uoc_max_minor_step: 2

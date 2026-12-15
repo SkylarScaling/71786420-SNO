@@ -3,6 +3,15 @@
 # depends on configure-storage.yaml having run configure_mcg first), plus optional
 # external forwarding to a SIEM/audit platform (configure_log_forwarding, still
 # active alongside the LokiStack output when log_forward_endpoint is set).
+- name: Move the Loki and Logging operators through any upgrade channels
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [configure_logging, configure_lokistack, upgrade_logging_operators]
+  tasks:
+    - include_role:
+        name: upgrade_logging_operators
+
 - name: Configure Loki log storage
   hosts: localhost
   connection: local

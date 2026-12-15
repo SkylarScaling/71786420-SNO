@@ -2,6 +2,9 @@
 # Single source is staging/inventory/inventory.yaml's operator_catalog.quay.channel
 # (shared with stage_mirror_content's mirrored pin).
 quay_channel: "{{ operator_catalog.quay.channel }}"
+# Intermediate channels to step through, in order, before quay_channel (Quay only
+# supports upgrading one minor at a time). Also mirrored by stage_mirror_content.
+quay_upgrade_path: "{{ operator_catalog.quay.upgrade_path | default([]) }}"
 
 # quay-enterprise is this customer's own standing namespace convention for Quay,
 # confirmed by them — deliberately not the generic openshift-quay default. Still

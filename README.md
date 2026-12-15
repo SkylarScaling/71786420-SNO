@@ -95,7 +95,7 @@ bastion/
     full-bastion-setup.yaml     # provision + storage + MetalLB + logging + tracing + alerting + backup
     group_vars/all.yaml         # placeholder — overwritten by unpack_bastion_bundle from staging's resolved config
   roles/
-    common/    # bundle unpack/package (main + separate RPMs bundle), mirror registry install, install-config rendering, kubeconfig wait, bastion services, backup export/restore, cluster health check
+    common/    # bundle unpack/package (main + separate RPMs bundle), mirror registry install, install-config rendering, kubeconfig wait, bastion services, backup export/restore, cluster health check, stepping operators through upgrade channels
     baremetal/ # bastion prep, agent ISO generation, BMC boot
     ocp/       # Day 2 features: mirror CatalogSources, LVMS/MCG, OADP, logging, tracing, alerting, custom alert rules, storage dashboard, MetalLB, upgrades, Quay
 docs/          # architecture reference (provider-agnostic, customer-facing)

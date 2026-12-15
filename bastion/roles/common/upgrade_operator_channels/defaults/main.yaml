@@ -1,0 +1,16 @@
+---
+# Required: uoc_name (Subscription name), uoc_namespace, uoc_target_channel.
+
+# Intermediate channels to step through before uoc_target_channel, in order.
+uoc_upgrade_path: []
+
+# Largest minor jump one step may make: 1 = strictly sequential (Quay, ODF, LVMS),
+# 2 = N+2 allowed (Logging, Loki).
+uoc_max_minor_step: 1
+
+# Also wait for every CSV in the namespace to be Succeeded after each step (ODF's
+# sub-operators are subscribed by odf-operator itself).
+uoc_wait_all_csvs: false
+
+# Optional tasks file included after each step, with uoc_hop_channel set.
+uoc_post_hop_tasks: ""

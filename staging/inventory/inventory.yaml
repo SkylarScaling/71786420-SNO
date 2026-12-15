@@ -144,16 +144,20 @@ all:
     # Subscription on the bastion — see stage_mirror_content's and each
     # roles/ocp/configure_*'s README for how this is consumed). Update here only. ---
     operator_catalog:
-      lvms:          { channel: stable-4.22 }                    # configure_lvms
+      lvms:          { channel: stable-4.22, upgrade_path: [] }  # configure_lvms
       oadp:          { channel: stable }                         # configure_oadp_backup
-      logging:       { channel: stable-6.7 }                     # configure_log_forwarding (cluster-logging)
-      odf:           { channel: stable-4.22 }                    # configure_mcg (odf-operator + sub-packages below)
+      logging:       { channel: stable-6.7, upgrade_path: [] }   # configure_log_forwarding (cluster-logging); loki follows this path
+      odf:           { channel: stable-4.22, upgrade_path: [] }  # configure_mcg (odf-operator + sub-packages below)
       loki:          { channel: stable-6.7 }                     # configure_lokistack
       grafana:       { channel: v5, catalog: community }         # configure_grafana
       opentelemetry: { channel: stable }                         # configure_opentelemetry (otel collector)
       tempo:         { channel: stable }                         # configure_opentelemetry (tempo)
       metallb:       { channel: stable }                         # configure_metallb
-      quay:          { channel: stable-3.13 }                    # configure_onprem_quay
+      # upgrade_path: intermediate channels to step through when an upgrade crosses
+      # more than the operator supports in one go — Quay, ODF and LVMS: one minor at a
+      # time (3.13 -> 3.15: [stable-3.14]); Logging/Loki: at most N+2 per step, and both
+      # follow logging's path and must share a channel. Each is mirrored and applied in order.
+      quay:          { channel: stable-3.13, upgrade_path: [] }  # configure_onprem_quay
       # App-team-only operators mirrored for OLM install, not consumed by any
       # roles/ocp/configure_* role (see stage_mirror_content's README/defaults).
       # local-storage-operator genuinely version-pins like the entries above

@@ -280,6 +280,11 @@ See `docs/cluster-upgrades.md` "Adding a new operator" for the full install/upgr
 procedure and how to avoid IDMS/ITMS conflicts with any operator mirrored outside this
 pipeline entirely.
 
+A package entry may also carry a `channels` list to mirror several channels (the
+head of each) — used for `quay-operator` via `operator_catalog.quay.upgrade_path`,
+since Quay can only be upgraded one minor channel at a time. `channel` stays the final
+target (and the catalog `defaultChannel`).
+
 ### Updating a mirrored operator's channel
 
 A pinned channel in `operator_catalog` is read by two different tools at two
