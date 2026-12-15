@@ -4,7 +4,9 @@
 #   oc get backups -n openshift-adp --kubeconfig <path>
 trigger_oadp_restore_backup_name: ""
 
-trigger_oadp_restore_name: "restore-{{ trigger_oadp_restore_backup_name }}-{{ ansible_date_time.iso8601_basic_short }}"
+# Confirmed live: iso8601_basic_short's uppercase "T" separator isn't valid in a
+# Kubernetes resource name (RFC 1123) — lowercased and swapped for a hyphen.
+trigger_oadp_restore_name: "restore-{{ trigger_oadp_restore_backup_name }}-{{ (ansible_date_time.iso8601_basic_short | lower | regex_replace('t', '-')) }}"
 
 # Restore PV data (kopia-uploaded snapshots), not just Kubernetes object metadata.
 trigger_oadp_restore_restore_pvs: true
@@ -18,3 +20,14 @@ trigger_oadp_restore_namespace_mapping: {}
 # How long to wait for the triggered restore to finish before giving up.
 trigger_oadp_restore_wait_retries: 60
 trigger_oadp_restore_wait_delay: 10
+
+# Source namespace(s) being restored that are CNPG-managed — set this to apply CNPG's
+# post-restore fixups automatically. See README "CNPG post-restore fixups".
+trigger_oadp_restore_cnpg_namespaces: []
+
+# ClusterRoles/ServiceAccount to rebind per restored CNPG namespace. Assumed shared
+# across every CNPG namespace — unverified at scale, see README.
+trigger_oadp_restore_cnpg_clusterroles:
+  - cnpg-manager
+  - cnpg-scc-role
+trigger_oadp_restore_cnpg_serviceaccount: cnpg-manager

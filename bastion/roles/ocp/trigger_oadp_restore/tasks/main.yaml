@@ -42,3 +42,63 @@
       - "Restore {{ trigger_oadp_restore_name }} completed, from backup {{ trigger_oadp_restore_backup_name }}."
       - "Verify restored resources/data before considering this rehearsal successful —"
       - "this role only confirms Velero's own reported phase, not application health."
+
+# ClusterRoleBindings are cluster-scoped, so the CNPG Schedule never backs them up —
+# recreate them per restored namespace.
+- name: Recreate CNPG ClusterRoleBindings for each restored namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: "{{ trigger_oadp_restore_namespace_mapping[item.0] | default(item.0) }}-{{ item.1 }}-restore"
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: "{{ item.1 }}"
+      subjects:
+        - kind: ServiceAccount
+          name: "{{ trigger_oadp_restore_cnpg_serviceaccount }}"
+          namespace: "{{ trigger_oadp_restore_namespace_mapping[item.0] | default(item.0) }}"
+  loop: "{{ trigger_oadp_restore_cnpg_namespaces | product(trigger_oadp_restore_cnpg_clusterroles) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  when: trigger_oadp_restore_cnpg_namespaces | length > 0
+
+- name: Find the CNPG Cluster in each restored namespace
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: postgresql.cnpg.io/v1
+    kind: Cluster
+    namespace: "{{ trigger_oadp_restore_namespace_mapping[item] | default(item) }}"
+  loop: "{{ trigger_oadp_restore_cnpg_namespaces }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _trigger_oadp_restore_cnpg_clusters
+  when: trigger_oadp_restore_cnpg_namespaces | length > 0
+
+# The restored Lease carries the original owner reference and blocks reconciliation.
+# Delete it — CNPG recreates it fresh.
+- name: Delete the restored Lease so CNPG recreates it fresh
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: absent
+    api_version: coordination.k8s.io/v1
+    kind: Lease
+    namespace: "{{ trigger_oadp_restore_namespace_mapping[res.item] | default(res.item) }}"
+    name: "{{ res.resources[0].metadata.name }}"
+  loop: "{{ _trigger_oadp_restore_cnpg_clusters.results }}"
+  loop_control:
+    loop_var: res
+    label: "{{ res.item }}"
+  when: trigger_oadp_restore_cnpg_namespaces | length > 0 and res.resources | length > 0
+
+- name: Report the CNPG post-restore fixups
+  debug:
+    msg:
+      - "Applied CNPG DR-rehearsal fixups to: {{ trigger_oadp_restore_cnpg_namespaces }}."
+      - "This role only confirms the ClusterRoleBinding/Lease objects were (re)created —"
+      - "verify each CNPG Cluster actually reconciles and data is intact yourself."
+  when: trigger_oadp_restore_cnpg_namespaces | length > 0

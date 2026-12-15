@@ -16,7 +16,7 @@ spec:
     includeClusterResources: true
 {% else %}
     includedNamespaces:
-{% for ns in oadp_backup_stateful_namespaces if ns not in oadp_backup_cnpg_namespaces %}
+{% for ns in oadp_backup_stateful_namespaces %}
       - {{ ns }}
 {% endfor %}
     includeClusterResources: false

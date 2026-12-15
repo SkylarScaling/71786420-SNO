@@ -102,6 +102,7 @@
     api_version: route.openshift.io/v1
     kind: Route
     namespace: "{{ grafana_namespace }}"
+    name: "{{ grafana_instance_name }}-route"
   register: grafana_route
   until: >
     grafana_route.resources | length > 0

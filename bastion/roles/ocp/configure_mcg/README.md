@@ -183,8 +183,11 @@ field to override this (confirmed by reading `ocs-operator`'s CRD and this role'
 restriction above rules out resizing that PVC in place.
 
 This role works around both by creating a *second* `BackingStore`
-(`templates/backingstore-sized.yaml.j2`, sized from `mcg_backing_pvc_size`) and
-repointing the default `BucketClass`'s `spec.placementPolicy.tiers[0].backingStores`
+(`templates/backingstore-sized.yaml.j2`, sized from `mcg_backing_pvc_size`, with the
+same `mcg_backing_store_*` compute-resource vars as the default `BackingStore`'s patch
+above set directly in its spec at creation — no separate merge-patch task needed since
+this role owns the whole object) and repointing the default `BucketClass`'s
+`spec.placementPolicy.tiers[0].backingStores`
 at it instead of the 50Gi one — a JSON merge patch (`merge_type: merge`) replaces that
 list wholesale, which is what triggers NooBaa's own background data-evacuation off
 the old store onto the new one. The default `BucketClass`'s name isn't hardcoded

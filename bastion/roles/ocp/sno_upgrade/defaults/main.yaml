@@ -1,2 +1,29 @@
 ---
+# Upgrading a production SNO is consequential (the downtime window is the whole
+# cluster, not one of several nodes) — require an explicit opt-in, same pattern as
+# baremetal_destroy_sno/simulate_node_failure.
+sno_upgrade_confirm: false
+
+# Single source is openshift_version (staging/inventory/inventory.yaml) — bump it to
+# the upgrade target, re-run staging/playbooks/stage-and-package.yaml then
+# bastion/playbooks/mirror-refresh.yaml to mirror it, then run this role. Override
+# only for a non-default channel (fast-/eus- instead of stable-).
+sno_upgrade_channel: "stable-{{ openshift_version.split('.')[:2] | join('.') }}"
+
+# Admin-ack ConfigMap keys required for the target version (see the version's release
+# notes) — a list, since a multi-minor jump can require acknowledging more than one
+# removed-API/known-issue gate at once. Empty by default.
+sno_upgrade_ack_keys: []
+
+# Bypasses ClusterVersion's own guardrails (Upgradeable=False conditions,
+# PreconditionChecks) — not needed for the disconnected-graph problem itself (that's
+# what the mirrored release image digest solves), only for a specific, verified
+# precondition block. Leave false unless you've confirmed what it's skipping.
+sno_upgrade_force: false
+
+# Overrides the release-image.txt digest stage_mirror_content records for the
+# current openshift_version — set this only per "Resolving the release image digest"
+# in the README (e.g. day-1 of a release too new for the public update graph).
+sno_upgrade_target_image: ""
+
 sno_upgrade_prune_images: true

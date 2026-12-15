@@ -35,4 +35,6 @@ scheduled_backup_export_ssh_private_key: "{{ lookup('file', '~/.ssh/scheduled-ba
 
 # Mirrored alongside the other install-time binaries — see
 # staging/roles/common/stage_mirror_content's oc_mirror_additional_images.
-scheduled_backup_export_ssh_image: "registry.redhat.io/rhel9/openssh-client:latest"
+# Confirmed live: rhel9/openssh-client doesn't exist in the catalog — support-tools is
+# the real RHEL9 image that ships an ssh client.
+scheduled_backup_export_ssh_image: "registry.redhat.io/rhel9/support-tools:latest"

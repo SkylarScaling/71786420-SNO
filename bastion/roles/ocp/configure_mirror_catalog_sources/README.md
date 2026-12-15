@@ -1,10 +1,12 @@
 # configure_mirror_catalog_sources
 
 Points OLM at the bastion's mirror registry instead of the public internet, so every
-`Subscription` in every other `roles/ocp/*` role can actually resolve. Runs once,
-right after the cluster's kubeconfig first exists on this host — the last step of
-`provision-sno-baremetal.yaml`, and of `unpack-cluster-access.yaml` on AWS — before
-any feature role's `include_role` that creates a `Subscription`.
+`Subscription` in every other `roles/ocp/*` role can actually resolve. Runs as the
+last step of `provision-sno.yaml`, right after the cluster's kubeconfig first exists
+on this host, before any feature role's `include_role` that creates a `Subscription`
+— and again, standalone, from `mirror-refresh.yaml` any time content is re-mirrored
+after initial install (new operator channel, OCP upgrade) — see "Re-running after a
+mirror refresh" below.
 
 ## Why this exists
 
@@ -49,6 +51,20 @@ release-signature `ConfigMap`. This role:
    `/etc/containers/registries.conf` is re-rendered on the node; without this wait,
    the Subscription tasks that immediately follow in other roles can race the
    rollout and intermittently still resolve against the stale, pre-mirror config.
+
+## Re-running after a mirror refresh
+
+**Confirmed-by-design gap, now fixed**: `deploy_mirror_registry`'s push regenerates
+oc-mirror's `cs-*.yaml` manifests with whatever image digest the newly-mirrored
+content produced, but nothing used to re-apply them after initial install — the
+in-cluster `CatalogSource` objects kept serving the digest from whenever this role
+last ran, so a new operator channel mirrored via a bumped `operator_catalog` entry
+would never actually become visible to OLM (`oc get packagemanifest` would keep
+showing the old channel list indefinitely, with no error anywhere pointing at this
+role as the cause). `bastion/playbooks/mirror-refresh.yaml` now re-runs this role
+every time, right after `deploy_mirror_registry`, so a re-mirror always reaches the
+cluster. See `docs/cluster-upgrades.md` for the full operator-upgrade procedure this
+is part of.
 
 ## A second, related gap this doesn't cover
 

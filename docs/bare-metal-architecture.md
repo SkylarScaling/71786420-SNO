@@ -40,7 +40,7 @@ task at a time.
 | Staging host and bastion both provisioned as RHEL 10, with `rhel-10-for-x86_64-baseos-rpms`/`-appstream-rpms` attached to staging's subscription | Must match exactly — `sync_bastion_rpms` resolves/downloads RPMs on staging for an offline `dnf install` on the bastion (`bastion_packages`/`bastion_required_repos`); a version mismatch installs cleanly on neither host or silently resolves the wrong RPM set — §3 |
 | iDRAC9/10 reachable from the bastion's network, with BMC credentials | `bmc_address`/`bmc_username`/`bmc_password` — §10 |
 | Static IP/gateway/MAC assignments for the SNO node (and the bastion itself) | `rendezvous_ip`, `sno_mac_address`, `default_gateway`, `machine_network_cidr` — this repo consumes these, it doesn't assign them |
-| The SNO node's real hostname, primary NIC device name, and (on multi-disk hardware) target install disk | `sno_hostname`/`sno_interface_name`/`sno_root_device` — role defaults are generic placeholders (`sno-master-0`/`eno1`/unset); confirmed live as a real mismatch when left at those defaults instead of the actual hardware's values — §10 |
+| The SNO node's real hostname, primary NIC device name, and target install disk | `sno_hostname`/`sno_interface_name`/`sno_root_device` — role defaults are generic placeholders (`sno-master-0`/`eno1`/unset); confirmed live as a real mismatch when left at those defaults instead of the actual hardware's values. `sno_root_device` is required for any bare-metal deployment, not just multi-disk hardware — it also pins `baremetal_destroy_sno`'s wipe target, where there's no safe default to guess — §10 |
 | DNS records created against `base_domain` | `mirror.<base_domain>`, `api.`/`api-int.`/`*.apps.<cluster_name>.<base_domain>`, plus app-specific hostnames — full list and purpose in §9 |
 | NTP server reachable from the SNO node/bastion network | `ntp_server` — §9 |
 | SMTP relay reachable from the cluster network | `alert_smtp_host`/`alert_email_to` — `configure_alerting` assumes direct reachability, it doesn't stand up a relay |
@@ -487,22 +487,44 @@ up as above.
 ## 10. Hardware provisioning
 
 `bastion/roles/baremetal/baremetal_boot_node_via_bmc` mounts the agent ISO via BMC virtual
-media and power-cycles the node — implemented against Dell iDRAC9/10 using standard
-Redfish (`community.general.redfish_command`/`redfish_info`), no vendor-specific
-payload beyond the fixed iDRAC resource IDs. **Unverified against real hardware** —
-no live BMC to test against yet; see the role's README before the first real run.
+media and power-cycles the node — implemented and confirmed against real Dell
+iDRAC9/10 hardware (PowerEdge R7725) using standard Redfish
+(`community.general.redfish_command`/`redfish_info`), no vendor-specific payload
+beyond the fixed iDRAC resource IDs and one firmware-variance workaround (see the
+role's README).
+
+`bastion/roles/baremetal/baremetal_destroy_sno` reuses the same virtual-media-mount
+mechanism to boot a customer-supplied rescue image, then wipes `sno_root_device`
+(now a required var for any bare-metal deployment) over SSH before cleaning up local
+install artifacts for a fresh reinstall. **Unverified against real hardware** — see
+that role's README "Known gaps," especially whether the generic `wipefs`/`sgdisk`
+wipe command is sufficient for the real RAID controller's disk presentation, and that
+no reference rescue image has been built/staged yet.
 
 ## 11. Support & lifecycle
 
 - **Upgrades**: `bastion/roles/ocp/sno_upgrade`, quarterly or on-demand per the customer's
-  stated cadence. Rollback is via OADP restore, not `oc adm upgrade` rollback — SNO
-  has no second control plane to fail over to. After the upgrade completes, the role
-  runs `oc adm prune images` (`sno_upgrade_prune_images`, default on) to reclaim space
-  from superseded release/operator/machine-os images — this is a disk-constrained
-  single-node cluster on a fixed RAID5 pool, and the upgrade itself doesn't purge
-  anything. The on-cluster Quay registry (`configure_onprem_quay`, application images)
-  has no equivalent GC/retention policy configured yet — see that role's and
-  `sno_upgrade`'s READMEs.
+  stated cadence — concrete runbook in `docs/cluster-upgrades.md`. Single source of
+  the OCP target is `openshift_version`; single source of each operator's target
+  channel is `operator_catalog` (`staging/inventory/inventory.yaml`) — same pattern
+  for both kinds of upgrade: bump the value, re-mirror (`stage-and-package.yaml` then
+  `mirror-refresh.yaml`), then trigger the upgrade. Confirmed-live fix: this cluster
+  is fully disconnected and has no route to the public update graph, so
+  `ClusterVersion` can't resolve a bare version string to an image on its own —
+  `stage_mirror_content` resolves the exact release image digest from the public
+  graph while still on staging (real internet access) and carries it to the bastion,
+  and `sno_upgrade` sets `desiredUpdate.image` directly from that, bypassing the
+  graph-resolution problem entirely. `mirror-refresh.yaml` also re-runs
+  `configure_mirror_catalog_sources` now, not just at initial install — otherwise a
+  re-mirrored operator channel bump would never actually reach OLM's in-cluster
+  `CatalogSource` (confirmed-by-design gap, see that role's README). Rollback is via
+  OADP restore, not `oc adm upgrade` rollback — SNO has no second control plane to
+  fail over to. After the OCP upgrade completes, the role runs `oc adm prune images`
+  (`sno_upgrade_prune_images`, default on) to reclaim space from superseded
+  release/operator/machine-os images — this is a disk-constrained single-node cluster
+  on a fixed RAID5 pool, and the upgrade itself doesn't purge anything. The on-cluster
+  Quay registry (`configure_onprem_quay`, application images) has no equivalent
+  GC/retention policy configured yet — see that role's and `sno_upgrade`'s READMEs.
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind
   `simulate_node_failure_confirm: true`.
 - **Must-gather / support escalation**: not yet automated as a role — customer's

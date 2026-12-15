@@ -20,6 +20,23 @@
     - include_role:
         name: deploy_mirror_registry
 
+# Confirmed-by-design gap: deploy_mirror_registry's push regenerates oc-mirror's
+# cs-*.yaml manifests with whatever image digest the refreshed content produced, but
+# nothing re-applies them here — the in-cluster CatalogSource objects would keep
+# serving the stale digest from whenever configure_mirror_catalog_sources last ran
+# (initial provisioning), so a new operator channel mirrored above would never
+# actually become visible to OLM. Re-running this role is what makes an
+# operator_catalog channel bump actually reach the cluster — see
+# docs/cluster-upgrades.md.
+- name: Refresh OLM CatalogSources from the re-mirrored content
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [mirror_content, catalog_sources]
+  tasks:
+    - include_role:
+        name: configure_mirror_catalog_sources
+
 - name: Deploy the on-cluster, highly available Quay registry for application workloads
   hosts: localhost
   connection: local
