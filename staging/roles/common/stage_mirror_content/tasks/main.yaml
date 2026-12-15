@@ -172,25 +172,14 @@
     mode: '0600'
   no_log: true
 
-# Split into fixed-size batches so one invocation's peak disk footprint stays
-# roughly constant regardless of how many operators are mirrored overall — confirmed
-# live: mirroring a large batch of operators in one go needs disk headroom
-# proportional to the whole batch's combined working set at once, while the same
-# operators mirrored a few at a time each stay well within the same limit. An empty
-# oc_mirror_operator_packages (the documented "mirror everything" mode) isn't batched
-# at all — there's nothing to split, and splitting an empty-catalog-packages request
-# doesn't mean anything. See README "Batched mirroring".
+# Bounds each invocation's peak disk use — see README "Batched mirroring". Empty
+# oc_mirror_operator_packages ("mirror everything" mode) isn't batched.
 - name: Split operators into fixed-size batches
   set_fact:
     _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
 
-# async/poll:0 so this play can report progress while oc-mirror's own stdout stays
-# silent for long stretches — oc_mirror_job_timeout is a generous ceiling, not an
-# expected duration. --retry-times/--retry-delay/--image-timeout: confirmed-live fix
-# for transient pull failures mid-mirror, see defaults/main.yaml. Only the first
-# batch pulls the platform release + additionalImages — every batch writes into the
-# same growing archive/cache either way, so this only affects which single
-# invocation does that one-time work, not the final result.
+# Only the first batch pulls the platform release + additionalImages (one-time
+# work); every batch writes into the same growing archive/cache.
 - name: Mirror each operator batch to disk (requires internet access + the real pull secret)
   include_tasks: _mirror_operator_batch.yml
   loop: "{{ _oc_mirror_operator_batches }}"

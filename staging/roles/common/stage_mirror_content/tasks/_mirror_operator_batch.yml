@@ -1,13 +1,7 @@
 ---
-# Runs one "mirror to disk" invocation for a subset of oc_mirror_operator_packages —
-# looped from main.yaml's "Mirror each operator batch to disk" task. Not meant to run
-# standalone: relies on _batch_packages/_batch_include_platform/_batch_label being
-# set by that loop. See README "Batched mirroring" for why this is batched at all.
-#
-# Every batch writes into the same growing {{ oc_mirror_workspace }}/archive and
-# {{ oc_mirror_workspace }}/cache — oc-mirror v2's own incremental-mirroring design
-# (history-tracked, --cache-dir based) is what makes repeated invocations against the
-# same output additive rather than each one replacing the last.
+# Mirrors one operator batch to disk — looped from main.yaml. Not meant to run
+# standalone: relies on _batch_packages/_batch_include_platform/_batch_label. See
+# README "Batched mirroring".
 
 - name: "Render the oc-mirror ImageSetConfiguration for {{ _batch_label }}"
   template:
@@ -31,11 +25,8 @@
   poll: 0
   register: _stage_mirror_job
 
-# Without this reset, a previous batch's _stage_mirror_status (finished: true, plus
-# its old rc) would still be in scope here — the poll loop below would see
-# "finished" and skip polling entirely for every batch after the first, and the
-# error-checking tasks after it would then check the PREVIOUS batch's rc instead of
-# this one's.
+# Avoids reusing a previous batch's stale "finished"/rc, which would skip polling
+# and error-checking for every batch after the first.
 - name: Reset stale completion status from any previous batch
   set_fact:
     _stage_mirror_status: { finished: false }
@@ -56,10 +47,8 @@
   failed_when: false
   when: _stage_mirror_status.rc | default(0) != 0
 
-# oc-mirror v2's exit code alone isn't reliable (Red Hat KB 7062641/OCPBUGS-49880) —
-# check mirroring_errors_*.txt instead. Same check as the old single-invocation flow,
-# just scoped per batch so an early batch's failure can't be masked by a later
-# batch's success overwriting these registered vars.
+# Exit code alone isn't reliable (Red Hat KB 7062641/OCPBUGS-49880) — check
+# mirroring_errors_*.txt instead, scoped per batch.
 - name: "Check for oc-mirror's own generated error-summary file(s) after {{ _batch_label }}"
   find:
     paths: "{{ oc_mirror_workspace }}/archive/working-dir"

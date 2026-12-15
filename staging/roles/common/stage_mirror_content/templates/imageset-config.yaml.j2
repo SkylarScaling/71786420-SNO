@@ -5,11 +5,8 @@ kind: ImageSetConfiguration
 # oc-mirror invocations in tasks/main.yaml / deploy_mirror_registry).
 #
 # _imageset_packages/_imageset_include_platform let tasks/main.yaml render this
-# template once per operator batch (a subset of oc_mirror_operator_packages, see
-# README "Batched mirroring") as well as for the full combined config self-heal and
-# deploy_mirror_registry's disk-to-mirror push still need — both default to the
-# full/unbatched behavior so this template renders identically to before when a
-# caller doesn't pass them.
+# once per operator batch (see README "Batched mirroring") — both default to the
+# full/unbatched behavior when unset.
 {% set _packages = _imageset_packages | default(oc_mirror_operator_packages) %}
 {% set _include_platform = _imageset_include_platform | default(true) %}
 mirror:
