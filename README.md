@@ -69,6 +69,7 @@ staging/
   roles/common/
     stage_mirror_content        # mirror release/operator content + binaries to disk
     sync_bastion_rpms           # mirror the bastion's own OS RPMs (reposync/resolve), run standalone or from stage_mirror_content
+    stage_app_content           # run the customer's scripts to pull app images/manifests/helm charts from Harbor, tar them for the bundle
     package_bastion_bundle      # archive content + binaries + bastion/ tree + resolved config into one tar.gz
     package_bastion_rpms_bundle # archive sync_bastion_rpms's output into its own, separately-shipped tar.gz
     push_backup_to_external_target  # backup-export relay, final hop
@@ -83,6 +84,7 @@ bastion/
     destroy-sno.yaml
     configure-storage.yaml / configure-metallb.yaml / configure-logging.yaml /
     configure-tracing.yaml / configure-alerting.yaml / configure-backup-dr.yaml
+    push-app-images.yaml        # run the customer's scripts to push the staged app images into the on-cluster Quay
     mirror-refresh.yaml         # standalone content refresh + on-cluster app Quay
     prune-mirror-registry.yaml  # delete superseded releases/operators from the bastion mirror registry (dry run unless confirmed)
     export-backup.yaml          # periodic/on-demand app-S3-data egress out of the bastion
@@ -113,8 +115,8 @@ docs/          # architecture reference (provider-agnostic, customer-facing)
    ansible-playbook full-staging-setup.yaml -i ../inventory/inventory.yaml
    ```
 
-   This produces `/tmp/staging-export/sno-bastion-bundle-<cluster_name>.tar.gz` by
-   default (physical-media transfer) — copy it to the bastion and extract it into an
+   This produces `<staging_root_dir>/export/sno-bastion-bundle-<cluster_name>.tar.gz` by
+   default (`/opt/staging/export/`, physical-media transfer) — copy it to the bastion and extract it into an
    empty working directory there (e.g. `~/sno-deploy/`). To push it over the network
    instead, set `bastion_transfer_method: rsync` (and the matching
    `bastion_transfer_*` vars) in `staging/inventory/inventory.yaml` — see

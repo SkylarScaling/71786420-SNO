@@ -153,7 +153,10 @@ manifests as bootstrapping silently timing out rather than a clear auth error). 
 bastion has no internet route at all (§2), so it can't fetch the
 `mirror-registry`/`oc-mirror`/`openshift-install`/`oc`/`helm`/`rclone` tool tarballs
 itself either — `stage_mirror_content` downloads all of them on the
-internet-connected staging host under `mirror_installers_dir`, and
+internet-connected staging host under `mirror_installers_dir` (all staging-side
+working directories — oc-mirror workspace, installers, application content and the
+`export/` directory holding the bundle files to carry across — sit under the single
+`staging_root_dir`), and
 `package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
 the same way they carry the content archive; `deploy_mirror_registry` unarchives
 `mirror-registry`/`oc-mirror` from that bundled local copy, and
@@ -341,6 +344,16 @@ all deployed and managed by the application team's own stack — out of scope fo
 repo, which only provisions the platform (storage, networking, backup, observability,
 alerting) they run on top of. This repo mirrors none of their operators and creates
 none of their CRs.
+
+The application *images, manifests and helm charts* themselves reach the cluster
+through the same disconnected path as everything else: on staging,
+`stage_app_content` runs the customer's scripts to pull them from Harbor into
+`app-content/` (tarred and shipped inside the bastion bundle); on the bastion,
+`push_app_images_to_quay` runs the customer's push scripts to load the images into the
+on-cluster Quay. Both script directories (`staging/scripts/app-content/`,
+`bastion/scripts/app-images/`) are customer-supplied. This repo supplies the
+execution, credentials, paths and transport, not the pull/push logic, and does not
+create Quay users or organizations.
 
 ## 8. Backup, DR & external export
 

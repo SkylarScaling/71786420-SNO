@@ -3,12 +3,11 @@
 # here only. package_bastion_bundle flattens this vars: block into the bundle;
 # unpack_bastion_bundle writes it verbatim to bastion/group_vars/all.yaml.
 #
-# CAUTION: *_dir paths (oc_mirror_workspace, mirror_installers_dir,
-# mirror_archive_dir, bastion_bundle_export_dir, bastion_bundle_dir,
-# mirror_registry_install_dir, oc_mirror_cache_dir, etc.) are shared values
-# evaluated independently on two separate physical machines with no per-host
-# override — mount your large storage volume at the same path on both before
-# overriding any of these.
+# CAUTION: bastion-side *_dir paths (mirror_archive_dir, bastion_bundle_dir,
+# mirror_registry_install_dir, oc_mirror_cache_dir, etc.) are shared values evaluated
+# independently on the bastion — mount your large storage volume there before
+# overriding any of these. Staging-side paths all live under staging_root_dir below
+# and are never shipped to the bastion.
 all:
   vars:
     # --- Identity ---
@@ -21,6 +20,30 @@ all:
     # Prints resolved values of key vars at several points in both staging's and the
     # bastion's automation, to confirm what's actually in effect vs. what's expected.
     debug_vars: false
+
+    # --- Staging directory layout (staging host only, never shipped to the bastion) ---
+    # One root for everything staging produces: oc-mirror-workspace/, installers/,
+    # app-content/ (+ app-content.tar) and export/ — export/ holds the bundle tar.gz(s)
+    # and checksums that get carried to the bastion. Keeping them on one filesystem also
+    # lets package_bastion_bundle hardlink instead of copying tens of GB. Needs room for
+    # the full mirror: size it for oc_mirror_operator_packages plus app images.
+    staging_root_dir: /opt/staging
+
+    # --- Application content from Harbor (staging/roles/common/stage_app_content) ---
+    # The customer's own python scripts live in staging/scripts/app-content/. List the
+    # ones to run, in order: [{ path: pull-images.py, args: ["--tag", "v1"] }, ...].
+    # Empty = skip. See staging/scripts/app-content/README.md for the contract.
+    app_content_scripts: []
+    harbor_url: "harbor.example.com"       # TODO: customer's Harbor registry
+    harbor_username: ""                    # TODO: move to ansible-vault before committing a real value
+    harbor_password: ""                    # TODO: move to ansible-vault before committing a real value
+
+    # --- Pushing application images into the on-cluster Quay (bastion/roles/ocp/push_app_images_to_quay) ---
+    # Customer scripts live in bastion/scripts/app-images/ (shipped in the bundle with
+    # the bastion/ tree). Same list shape as app_content_scripts.
+    app_image_push_scripts: []
+    quay_push_username: ""                 # TODO: Quay user/robot allowed to push — move to ansible-vault before committing a real value
+    quay_push_password: ""                 # TODO
 
     # --- Credentials / keys ---
     ssh_key: "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"

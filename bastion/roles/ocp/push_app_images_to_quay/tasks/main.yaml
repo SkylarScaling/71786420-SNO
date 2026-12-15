@@ -1,0 +1,76 @@
+---
+- name: Report that there is nothing to push
+  debug:
+    msg: "app_image_push_scripts is empty — nothing to push to Quay."
+  when: app_image_push_scripts | length == 0
+
+- name: Push application images into the on-cluster Quay
+  when: app_image_push_scripts | length > 0
+  block:
+    - name: Fail if the application content was not unpacked
+      stat:
+        path: "{{ app_content_dir }}/content"
+      register: _app_content_stat
+      failed_when: not _app_content_stat.stat.exists
+
+    - name: Look up Quay's Route
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: route.openshift.io/v1
+        kind: Route
+        namespace: "{{ quay_namespace }}"
+        label_selectors:
+          - "quay-component=quay-app-route"
+      register: _quay_route
+      failed_when: _quay_route.resources | length == 0
+
+    - name: Read the default Ingress CA that signs Quay's Route
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: v1
+        kind: ConfigMap
+        namespace: openshift-config-managed
+        name: default-ingress-cert
+      register: _quay_ingress_ca
+
+    - name: Write the CA to a file the scripts can pass to their registry client
+      copy:
+        content: "{{ _quay_ingress_ca.resources[0].data['ca-bundle.crt'] }}"
+        dest: "{{ app_content_dir }}/quay-ca.crt"
+        mode: '0644'
+
+    - name: Check each configured script exists
+      stat:
+        path: "{{ app_image_push_scripts_dir }}/{{ item.path }}"
+      loop: "{{ app_image_push_scripts }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _push_script_stat
+
+    - name: Fail if a configured script is missing
+      fail:
+        msg: "{{ app_image_push_scripts_dir }}/{{ item.item.path }} not found — add it to bastion/scripts/app-images/."
+      when: not item.stat.exists
+      loop: "{{ _push_script_stat.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    - name: Run the push scripts
+      command: >-
+        {{ ansible_playbook_python }} {{ item.path }}
+        {{ (item.args | default([])) | map('quote') | join(' ') }}
+      args:
+        chdir: "{{ app_image_push_scripts_dir }}"
+      environment:
+        APP_CONTENT_DIR: "{{ app_content_dir }}/content"
+        QUAY_REGISTRY: "{{ _quay_route.resources[0].status.ingress[0].host }}"
+        QUAY_USERNAME: "{{ quay_push_username }}"
+        QUAY_PASSWORD: "{{ quay_push_password }}"
+        QUAY_CA_FILE: "{{ app_content_dir }}/quay-ca.crt"
+        PATH: "{{ lookup('env', 'HOME') }}/.local/bin:{{ lookup('env', 'PATH') }}"
+      async: "{{ app_image_push_script_timeout }}"
+      poll: 30
+      loop: "{{ app_image_push_scripts }}"
+      loop_control:
+        label: "{{ item.path }}"
+      changed_when: true

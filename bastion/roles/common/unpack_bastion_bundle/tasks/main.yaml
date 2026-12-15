@@ -24,12 +24,8 @@
     remote_src: true
     mode: '0600'
 
-# group_vars/all.yaml is only read once, when the playbook run starts — overwriting it
-# above has no effect on THIS run (confirmed live: every var that only exists in the
-# bundle, e.g. mirror_registry_quay_hostname, came back "undefined" in a later role,
-# since this is the very first run ever to actually reach this point end-to-end).
-# Explicitly loading it into the current play's vars makes every later role in this
-# same run see the real values immediately, not just on the next invocation.
+# group_vars/all.yaml is only read at playbook start, so load the freshly-written file
+# explicitly for the rest of this run.
 - name: Load the newly-written resolved vars into this run
   include_vars:
     file: "{{ playbook_dir }}/group_vars/all.yaml"
@@ -55,13 +51,8 @@
       mirror_registry_quay_hostname: "{{ mirror_registry_quay_hostname | default('undefined') }}"
   when: debug_vars | default(false)
 
-# A tens-of-GB tar.gz carried over physical media or rsync has no integrity check of
-# its own — tar -xzf can partially succeed on a corrupted archive without erroring,
-# so by the time bastion-resolved-vars.yaml is readable (confirming extraction at
-# least ran) the content inside it may still be silently wrong. Stat-gated both ways:
-# skips cleanly if the tar.gz was already deleted (e.g. a prior successful run, or
-# bastion_bundle_tarball_path set to '' deliberately) or if no .sha256 file shipped
-# alongside it, rather than treating either as an error — see defaults/main.yaml.
+# A large tar.gz moved by media/rsync can extract partially without erroring, so verify
+# it against its .sha256. Skipped if the tar.gz was already deleted or has no checksum.
 - name: Check whether the staging-produced tar.gz is still present to verify
   stat:
     path: "{{ bastion_bundle_tarball_path }}"
@@ -121,24 +112,15 @@
     group: "{{ lookup('env', 'USER') }}"
   become: true
 
-# Stat'd rather than copied unconditionally: a previous run of this same role already
-# deletes these two directories out of the bundle right after copying them (see
-# below) — so on any run after the first, the source is legitimately gone and that's
-# fine, {{ mirror_archive_dir }} already has the real content from last time. Only a
-# genuinely fresh bundle (first run, or the operator re-extracted a newer tar.gz)
-# needs the copy to actually happen.
+# Stat-gated: this role deletes the bundle's mirror-content after copying it, so on
+# re-runs the source is gone and mirror_archive_dir already holds the content.
 - name: Check whether the bundled mirror content is still present to copy
   stat:
     path: "{{ bastion_bundle_dir }}/mirror-content"
   register: _bundle_mirror_content_stat
 
-# synchronize (rsync), not copy — this archive is tens of GB, and copy's per-file
-# checksum comparison means every re-run re-hashes the entire tree just to find
-# nothing's changed. rsync only transfers what's missing or different, so a retry
-# after a partial/interrupted copy (e.g. the disk-full failure mode noted below)
-# resumes cheaply instead of re-verifying everything from scratch. ansible.posix is
-# already a required collection (requirements.yml) and rsync is already a direct
-# dependency elsewhere in this repo (package_bastion_bundle's bastion transfer).
+# rsync, not copy: the archive is tens of GB, and rsync resumes a partial copy cheaply
+# instead of re-hashing the whole tree.
 - name: Copy the bundled mirror content into place
   ansible.posix.synchronize:
     src: "{{ bastion_bundle_dir }}/mirror-content/"
@@ -162,16 +144,9 @@
     - not _bundle_mirror_content_stat.stat.exists
     - _mirror_archive_dir_listing.matched | default(0) == 0
 
-# stage_mirror_content/package_bastion_bundle carry this because oc-mirror v2's
-# archive doesn't include the actual blob content for the openshift/release repo's
-# per-component synthetic tags (manifest/config/layers) — only the lightweight tag/
-# revision pointer files. Without this, deploy_mirror_registry's disk-to-mirror step
-# fails immediately with "manifest unknown" on the first release-component image,
-# confirmed live, since a fresh --cache-dir has no other way to resolve that content.
-# Merged into oc_mirror_cache_dir's own .oc-mirror cache layout (not replaced) so a
-# bastion that's already run deploy_mirror_registry once keeps whatever else is
-# there. Stat-gated and cleaned up after copying, same reasoning (and same disk-usage
-# risk — this is tens of GB too) as mirror-content/mirror-installers below.
+# Release-content cache handoff: oc-mirror v2's archive lacks the release-component
+# blobs, so without this the disk-to-mirror push fails with "manifest unknown".
+# Merged into oc_mirror_cache_dir, then cleaned up like the other bundled content.
 - name: Ensure the oc-mirror cache destination exists, owned by the connecting user (/opt requires root to create)
   file:
     path: "{{ oc_mirror_cache_dir }}"
@@ -215,20 +190,40 @@
     recursive: true
   when: _bundle_mirror_installers_stat.stat.exists
 
-# The mirror content archive, installer tarballs/RPMs, and release-content cache
-# handoff are all large (the content archive alone is tens of GB, the release-cache
-# handoff tens more) and now exist twice — once just-copied into {{ mirror_archive_dir
-# }}/{{ mirror_installers_dir }}/{{ oc_mirror_cache_dir }}, once still sitting in the
-# extracted bundle under bastion_bundle_dir. Left alongside the original downloaded
-# tar.gz (never cleaned up by anything, since that's a manual operator download step),
-# this tripled the real disk footprint and filled the bastion's root volume entirely
-# on a real run (confirmed live: "No space left on device" starting a later playbook
-# run). Safe to remove here since nothing reads mirror-content/mirror-installers/
-# release-cache out of bastion_bundle_dir again after this point —
-# deploy_mirror_registry/configure_bastion_services only ever read from
-# mirror_archive_dir/mirror_installers_dir/oc_mirror_cache_dir. Doesn't touch
-# bastion_bundle_dir's bastion/ tree or bastion-resolved-vars.yaml, which this role
-# still needs.
+# Application content (staged from Harbor), present only if the bundle carries it.
+- name: Check whether the bundle carries application content
+  stat:
+    path: "{{ bastion_bundle_dir }}/app-content/app-content.tar"
+  register: _bundle_app_content_stat
+
+- name: Verify the application content tar against its checksum
+  command: sha256sum -c app-content.tar.sha256
+  args:
+    chdir: "{{ bastion_bundle_dir }}/app-content"
+  changed_when: false
+  when: _bundle_app_content_stat.stat.exists
+
+- name: Ensure the application content destination exists
+  file:
+    path: "{{ app_content_dir }}/content"
+    state: directory
+    mode: '0755'
+    owner: "{{ lookup('env', 'USER') }}"
+    group: "{{ lookup('env', 'USER') }}"
+  become: true
+  when: _bundle_app_content_stat.stat.exists
+
+- name: Extract the application content
+  unarchive:
+    src: "{{ bastion_bundle_dir }}/app-content/app-content.tar"
+    dest: "{{ app_content_dir }}/content"
+    remote_src: true
+  when: _bundle_app_content_stat.stat.exists
+
+# The content archive, installers and release-cache now exist twice (copied into place
+# above, and still in the extracted bundle) — removing the bundle copies avoids filling
+# the bastion's disk. Nothing reads them back from bastion_bundle_dir; its bastion/ tree
+# and resolved vars are kept. Application content is removed after extraction the same way.
 - name: Remove the now-redundant mirror content/installers/release-cache copy from the extracted bundle
   file:
     path: "{{ bastion_bundle_dir }}/{{ item }}"
@@ -237,6 +232,7 @@
     - mirror-content
     - mirror-installers
     - release-cache
+    - app-content
 
 - name: Ensure bin_dir exists
   file:
@@ -275,11 +271,7 @@
       - "--strip-components=1"
       - "linux-amd64/helm"
 
-# Confirmed live gap: export_backup_from_noobaa/push_backup_to_internal_target used
-# to download this directly on the bastion, which has no internet route — moved
-# here, same as every other tool. rclone's zip nests the binary under a versioned
-# subdirectory (e.g. rclone-v1.68.1-linux-amd64/rclone) — unzip -j flattens it,
-# same extraction command those two roles used to run themselves.
+# rclone's zip nests the binary under a versioned subdirectory; -j flattens it.
 - name: Extract the rclone binary from the bundled zip (flatten the versioned subdirectory)
   shell: "unzip -j -o {{ mirror_installers_dir }}/rclone.zip '*/rclone' -d {{ bin_dir }}"
   args:
