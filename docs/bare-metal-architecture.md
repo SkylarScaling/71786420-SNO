@@ -536,7 +536,9 @@ no reference rescue image has been built/staged yet.
   fail over to. The role's optional `oc adm prune images` step (`sno_upgrade_prune_images`,
   default off) only applies to the integrated image registry, which is disabled on
   bare metal, so it is a no-op here. Superseded content in the bastion's mirror
-  registry and the on-cluster Quay registry (`configure_onprem_quay`, application
+  registry is removed on request by `prune_mirror_registry`
+  (`bastion/playbooks/prune-mirror-registry.yaml`, oc-mirror v2 delete, dry run by
+  default). The on-cluster Quay registry (`configure_onprem_quay`, application
   images) has no GC/retention automation yet — see `sno_upgrade`'s README "Image
   pruning".
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind

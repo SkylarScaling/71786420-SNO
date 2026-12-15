@@ -84,6 +84,7 @@ bastion/
     configure-storage.yaml / configure-metallb.yaml / configure-logging.yaml /
     configure-tracing.yaml / configure-alerting.yaml / configure-backup-dr.yaml
     mirror-refresh.yaml         # standalone content refresh + on-cluster app Quay
+    prune-mirror-registry.yaml  # delete superseded releases/operators from the bastion mirror registry (dry run unless confirmed)
     export-backup.yaml          # periodic/on-demand app-S3-data egress out of the bastion
     restore-from-export.yaml    # reverse of export-backup.yaml, for restore after total node loss
     trigger-backup.yaml         # force an ad-hoc Velero backup now, instead of waiting for the daily Schedule

@@ -1,0 +1,12 @@
+---
+# Deletes superseded content from the bastion's mirror registry. Dry run (generates
+# and prints the delete list only) unless -e prune_mirror_registry_confirm=true. See
+# roles/common/prune_mirror_registry/README.md.
+- name: Prune the bastion's mirror registry
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [prune_mirror_registry]
+  tasks:
+    - include_role:
+        name: prune_mirror_registry

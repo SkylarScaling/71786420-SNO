@@ -67,6 +67,21 @@ gates (check the release notes for `ack-*` ConfigMap keys before running). Waits
 the `ClusterVersion` to report `Completed` at the target version (image pruning is
 optional and off by default — see [`roles/ocp/sno_upgrade`](../bastion/roles/ocp/sno_upgrade/README.md)).
 
+### 1d. Reclaim mirror-registry space (optional, after the upgrade completes)
+
+```bash
+ansible-playbook prune-mirror-registry.yaml \
+  -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}'
+# review the printed delete list, then:
+ansible-playbook prune-mirror-registry.yaml \
+  -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}' \
+  -e prune_mirror_registry_confirm=true
+```
+
+Deletes the superseded release from the bastion's mirror registry; it refuses to
+delete the running or target version. Space returns once Quay garbage-collects — see
+[`roles/common/prune_mirror_registry`](../bastion/roles/common/prune_mirror_registry/README.md).
+
 ### Why the digest, not just the version
 
 This cluster is fully disconnected on both providers — it has no route to
@@ -203,9 +218,9 @@ right:
   finished mirroring before `sno_upgrade` triggers the `ClusterVersion` change —
   confirm `mirror-refresh.yaml` completed successfully first.
 - No automated retention/garbage-collection for `roles/ocp/configure_onprem_quay`'s
-  application-image registry, nor for the bastion's mirror registry — post-upgrade
-  image pruning is off by default (the integrated registry it targets is disabled on
-  bare metal). See `sno_upgrade`'s README "Image pruning".
+  application-image registry, — post-upgrade image pruning in `sno_upgrade` is off by default (the integrated
+  registry it targets is disabled on bare metal). The bastion's mirror registry is
+  pruned separately (§1d).
 - Multi-hop OCP upgrade sequencing (§1, "Multi-hop jumps") has to be worked out
   against the target version's release notes each time — nothing here automates
   discovering the required hop sequence.

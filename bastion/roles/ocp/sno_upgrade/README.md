@@ -57,8 +57,8 @@ found`, even with a token. That is why the step is now off by default.
 It also never touched the two places that actually consume disk here:
 - **The bastion's mirror registry** (`deploy_mirror_registry`): every re-mirror adds
   new release/operator content and nothing removes superseded content. Pruning it
-  needs oc-mirror v2's delete workflow (`oc-mirror delete` with a
-  `DeleteImageSetConfiguration`, then registry GC) — not implemented, flagged as a gap.
+  needs oc-mirror v2's delete workflow — see `roles/common/prune_mirror_registry` and
+  `bastion/playbooks/prune-mirror-registry.yaml`, run after the upgrade completes.
 - **The SNO node's own image store**: reclaimed by kubelet image garbage collection,
   not by this role.
 
