@@ -21,6 +21,10 @@ staging host — the first step of the disconnected mirroring pattern.
 - `ocp_mirror_url` derives its `openshift-v<major>` path segment from
   `openshift_version` itself, not a hardcoded `v4` — this needs no edit when the
   customer's production deployment moves to OCP 5.0.
+- Mirroring many operators at once needs proportionally more disk headroom than
+  mirroring a few — `oc_mirror_operator_batch_size` caps how many are mirrored per
+  `oc-mirror` invocation to keep any one run's peak footprint bounded. See "Batched
+  mirroring" below before raising it.
 
 ## Full Details:
 
@@ -242,7 +246,16 @@ feature role pulls directly (not via an operator Subscription/bundle) that
 `nginx-gateway-fabric`) mirrored purely for the application teams' own OLM use — none
 of this repo's `roles/ocp/configure_*` roles install or consume them, so they have no
 matching `operator_catalog` entry. `nginx-gateway-fabric` pins `catalog: certified`
-since it isn't in `redhat-operators`; the rest use their catalog's default channel.
+since it isn't in `redhat-operators`; the rest explicitly pin their catalog's default
+channel (`stable`/`stable`/`stable`/`v1`/`stable` respectively, confirmed against each
+package's public catalog listing 2026-12-15) — **every package here must pin an
+explicit `channel`**, never rely on omitting it to mean "default channel only": see
+`defaults/main.yaml`'s comment above this block for the confirmed oc-mirror v2
+behavior that bug relied on incorrectly. `cluster-observability-operator`'s `stable`
+pin specifically is unverified against the live mirrored catalog — it ships channels
+more frequently than the other five, so confirm with `oc get packagemanifest
+cluster-observability-operator -o jsonpath='{.status.channels[*].name}'` once a
+cluster exists.
 
 ### Updating a mirrored operator's channel
 
@@ -328,22 +341,54 @@ scan/retry mechanism detects or recovers from on its own — these flags let `oc
 itself ride out a transient failure instead of needing a human to notice and re-run
 the whole role.
 
-## `oc_mirror_job_timeout`: a hard kill ceiling, shared by the primary run and the self-heal retry
+## Batched mirroring
+
+Confirmed live: mirroring a large batch of operators in one `oc-mirror` invocation
+needs disk headroom proportional to the *whole batch's* combined working set all at
+once, while the same operators mirrored a few at a time each stay well within the
+same disk limit — the total bytes mirrored over time end up similar either way, but
+one combined run's **peak** usage scales with how many operators are requested in
+that single pass. This isn't an `oc-mirror` defect, just how a single-pass
+"mirror everything requested" tool scales with request size.
+
+`oc_mirror_operator_batch_size` (default `5`) splits `oc_mirror_operator_packages`
+into fixed-size groups and runs a separate `oc-mirror` invocation per group
+(`tasks/_mirror_operator_batch.yml`, looped from `tasks/main.yaml`'s "Mirror each
+operator batch to disk"), so any one invocation's peak footprint stays bounded
+regardless of how many operators are configured overall. Every batch writes into the
+same growing `{{ oc_mirror_workspace }}/archive`/`cache` — oc-mirror v2's own
+incremental-mirroring design (history-tracked, `--cache-dir`-based) is what makes
+repeated invocations against the same output additive rather than each one replacing
+the last, so the final mirrored content is identical to one big unbatched run. Only
+the first batch pulls the platform release channel and `oc_mirror_additional_images`
+(`imageset-config.yaml.j2`'s `_imageset_include_platform`) — that's one-time content,
+not per-batch.
+
+The archive-gap scan/self-heal retry and the cache handoff (below) still run once,
+after all batches complete, against the fully-populated cache — unchanged from
+before batching existed. Error-checking (`mirroring_errors_*.txt`) happens per batch
+instead, inside `_mirror_operator_batch.yml`, so an early batch's failure can't be
+masked by a later batch succeeding and overwriting the same registered variables.
+
+Lower `oc_mirror_operator_batch_size` further if disk is still tight even at the
+default; raise it to reduce the number of separate `oc-mirror` invocations once disk
+headroom isn't a concern (fewer, larger invocations trade disk headroom for a
+simpler/faster run — there's no "unbatched" option, minimum is 1).
+
+## `oc_mirror_job_timeout`: a hard kill ceiling, shared by every batch and the self-heal retry
 
 `oc_mirror_job_timeout` (default `28800`, 8h — raised from `14400`/4h) isn't just a
 polling budget: it's the `async:` value Ansible enforces as a hard kill timeout on the
-background job itself, for **both** the primary "Mirror release and operator content
-to disk" task and the "Re-run oc-mirror once in place to self-heal archive gaps" task
-above — each gets its own independent ceiling of this same value, but a run that hits
-both (see "Known oc-mirror --v2 defect" above — for a large, multi-catalog
-`oc_mirror_operator_packages` list, this is closer to deterministic than
-occasional) is really paying for two oc-mirror invocations, against a var that used
-to be sized for one. Confirmed live: a real customer run needed to double the
-previous 4h default to run reliably, almost certainly because the self-heal retry
-was firing on (effectively) every run. Raising this doesn't make the retry fire less
-often — it only gives both invocations enough headroom not to be killed mid-run; see
-"Why the self-heal retry isn't actually automation-specific" below for why the retry
-itself can't be tuned away by this var.
+background job itself, for **every** per-batch "Mirror ... to disk" invocation above
+and the "Re-run oc-mirror once in place to self-heal archive gaps" task below — each
+gets its own independent ceiling of this same value. Confirmed live (before batched
+mirroring existed, when this was a single invocation covering every operator at
+once): a real customer run needed to double the previous 4h default to run reliably,
+almost certainly because the self-heal retry was firing on (effectively) every run
+(see "Known oc-mirror --v2 defect" above). Raising this doesn't make the retry fire
+less often — it only gives each invocation enough headroom not to be killed mid-run;
+see "Why the self-heal retry isn't actually automation-specific" below for why the
+retry itself can't be tuned away by this var.
 
 ## Progress reporting
 

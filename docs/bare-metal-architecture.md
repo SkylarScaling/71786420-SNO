@@ -210,7 +210,17 @@ default `redhat` index, a `catalog` (`certified`/`community`/`marketplace`) — 
 `staging/inventory/inventory.yaml` for the confirmed values used by the roles below.
 Every feature role below that installs an operator has a corresponding
 `operator_catalog` entry; update that entry only, never a role's own
-`defaults/main.yaml`.
+`defaults/main.yaml`. Every entry must pin an explicit `channel` — confirmed via
+research: omitting it doesn't mean "catalog-default channel" the way an earlier
+version of this repo assumed, it means oc-mirror mirrors the head of *every* channel
+that package has ever published, a real contributor to excess mirror size.
+
+`oc-mirror` mirrors operators in fixed-size batches
+(`oc_mirror_operator_batch_size`, default 5), not all at once — confirmed live,
+mirroring many operators in a single invocation needs disk headroom proportional to
+the whole batch's combined size at once, while the same content mirrored a few
+operators at a time stays within the same disk limit. See `stage_mirror_content`'s
+README "Batched mirroring".
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the

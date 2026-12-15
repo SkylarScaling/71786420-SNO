@@ -3,7 +3,17 @@ kind: ImageSetConfiguration
 # v2alpha1 (oc-mirror --v2) has no storageConfig block — v1's local metadata backend
 # is gone; v2 tracks state in its own cache dir instead (see --cache-dir on the
 # oc-mirror invocations in tasks/main.yaml / deploy_mirror_registry).
+#
+# _imageset_packages/_imageset_include_platform let tasks/main.yaml render this
+# template once per operator batch (a subset of oc_mirror_operator_packages, see
+# README "Batched mirroring") as well as for the full combined config self-heal and
+# deploy_mirror_registry's disk-to-mirror push still need — both default to the
+# full/unbatched behavior so this template renders identically to before when a
+# caller doesn't pass them.
+{% set _packages = _imageset_packages | default(oc_mirror_operator_packages) %}
+{% set _include_platform = _imageset_include_platform | default(true) %}
 mirror:
+{% if _include_platform %}
   platform:
     channels:
       # minVersion/maxVersion must be pinned to the exact openshift_version — without
@@ -18,7 +28,8 @@ mirror:
         type: ocp
         minVersion: {{ openshift_version }}
         maxVersion: {{ openshift_version }}
-{% if oc_mirror_operator_packages %}
+{% endif %}
+{% if _packages %}
 {% set ocp_xy = openshift_version.split('.')[:2] | join('.') %}
 {#
   Not every package here ships in redhat-operator-index — e.g. grafana-operator and
@@ -36,7 +47,7 @@ mirror:
      'marketplace': 'registry.redhat.io/redhat/redhat-marketplace-index:v' ~ ocp_xy,
    } %}
 {% set pkgs_by_catalog = {} %}
-{% for pkg in oc_mirror_operator_packages %}
+{% for pkg in _packages %}
 {% set catalog_key = (pkg.catalog | default('redhat')) if pkg is mapping else 'redhat' %}
 {% if catalog_key not in pkgs_by_catalog %}
 {% set _ = pkgs_by_catalog.update({catalog_key: []}) %}
@@ -65,6 +76,7 @@ mirror:
     - catalog: "registry.redhat.io/redhat/redhat-operator-index:v{{ openshift_version.split('.')[:2] | join('.') }}"
       packages: []   # empty mirrors the ENTIRE catalog — set oc_mirror_operator_packages in inventory to limit this
 {% endif %}
+{% if _include_platform %}
 {% if oc_mirror_additional_images %}
   additionalImages:
 {% for image in oc_mirror_additional_images %}
@@ -72,4 +84,5 @@ mirror:
 {% endfor %}
 {% else %}
   additionalImages: []
+{% endif %}
 {% endif %}

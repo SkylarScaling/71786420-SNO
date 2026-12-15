@@ -53,6 +53,18 @@ oc_mirror_image_timeout: 30m
 # recursion depth on a real multi-hour run. See tasks/main.yaml.
 oc_mirror_poll_interval: 60
 
+# Confirmed live: mirroring a large batch of operators in one oc-mirror invocation
+# needs disk headroom proportional to the whole batch's combined working set at
+# once, while the same operators mirrored a few at a time each stay well within the
+# same disk limit — not a bug, just how a single-pass "mirror everything requested"
+# tool scales. The platform release + additionalImages are only pulled into the
+# first batch; every batch mirrors into the same growing archive/cache, so the final
+# result is identical either way — this only caps how much any one invocation needs
+# at once. Lower this further if disk is still tight; raise it to reduce the number
+# of separate oc-mirror invocations once disk headroom isn't a concern (no
+# "unbatched" option — minimum is 1). See this role's README "Batched mirroring".
+oc_mirror_operator_batch_size: 5
+
 # Red Hat moved mirror-registry behind developers.redhat.com/content-gateway with an
 # architecture-qualified filename; the old mirror.openshift.com URL 404s and the
 # gateway's "latest" alias 400s without a cookie. mirror_registry_version is pinned in
@@ -90,8 +102,20 @@ rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zi
 # The 6-entry block below (cluster-observability-operator through
 # nginx-gateway-fabric) is mirrored for the application teams' own use via OLM — none
 # of this repo's own roles install or manage these operators, so there's no
-# corresponding roles/ocp/configure_* consuming them. Default (catalog-default)
-# channel for all but nginx-gateway-fabric, which isn't in redhat-operators.
+# corresponding roles/ocp/configure_* consuming them.
+#
+# Confirmed-by-research bug, now fixed: omitting `channels:` entirely does NOT mean
+# "catalog-default channel only" the way the comment here used to claim — oc-mirror
+# v2 instead mirrors the HEAD OF EVERY CHANNEL that package has ever published,
+# which can be dramatically more content for an operator with many channels (a real,
+# documented contributor to the "mirroring N operators at once uses way more disk
+# than N separate smaller runs" issue — see "Batched mirroring" in this role's
+# README). Every entry below now pins its actual default channel explicitly
+# (confirmed against each package's public catalog listing 2026-12-15) except
+# cluster-observability-operator, whose channel count/default wasn't confirmable the
+# same way — verify against the live mirrored catalog
+# (`oc get packagemanifest cluster-observability-operator -o
+# jsonpath='{.status.channels[*].name}'`) and correct here if `stable` isn't right.
 #
 # Confirmed live: a `#` comment INSIDE the `>-` block scalar below is not a YAML
 # comment — it's literal text in the rendered string, and Jinja then chokes on it
@@ -127,11 +151,11 @@ oc_mirror_operator_packages: >-
     ]
     +
     [
-      { 'name': 'cluster-observability-operator' },
-      { 'name': 'openshift-custom-metrics-autoscaler-operator' },
-      { 'name': 'kubernetes-nmstate-operator' },
-      { 'name': 'cincinnati-operator' },
-      { 'name': 'local-storage-operator' },
+      { 'name': 'cluster-observability-operator', 'channel': 'stable' },
+      { 'name': 'openshift-custom-metrics-autoscaler-operator', 'channel': 'stable' },
+      { 'name': 'kubernetes-nmstate-operator', 'channel': 'stable' },
+      { 'name': 'cincinnati-operator', 'channel': 'v1' },
+      { 'name': 'local-storage-operator', 'channel': 'stable' },
       { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
     ]
     +

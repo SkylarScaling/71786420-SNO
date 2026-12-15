@@ -172,97 +172,35 @@
     mode: '0600'
   no_log: true
 
+# Split into fixed-size batches so one invocation's peak disk footprint stays
+# roughly constant regardless of how many operators are mirrored overall — confirmed
+# live: mirroring a large batch of operators in one go needs disk headroom
+# proportional to the whole batch's combined working set at once, while the same
+# operators mirrored a few at a time each stay well within the same limit. An empty
+# oc_mirror_operator_packages (the documented "mirror everything" mode) isn't batched
+# at all — there's nothing to split, and splitting an empty-catalog-packages request
+# doesn't mean anything. See README "Batched mirroring".
+- name: Split operators into fixed-size batches
+  set_fact:
+    _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
+
 # async/poll:0 so this play can report progress while oc-mirror's own stdout stays
 # silent for long stretches — oc_mirror_job_timeout is a generous ceiling, not an
 # expected duration. --retry-times/--retry-delay/--image-timeout: confirmed-live fix
-# for transient pull failures mid-mirror, see defaults/main.yaml.
-- name: Mirror release and operator content to disk (requires internet access + the real pull secret)
-  command: >
-    {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
-    --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
-    --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_workspace }}/cache
-    file://{{ oc_mirror_workspace }}/archive
-  args:
-    chdir: "{{ oc_mirror_workspace }}"
-  async: "{{ oc_mirror_job_timeout }}"
-  poll: 0
-  register: _stage_mirror_job
-
-# No advance total size to measure against, so progress is reported as bytes written
-# so far, not a percentage. Looped (bounded, fixed count) rather than
-# _poll_oc_mirror_progress.yml recursively include_tasks-ing itself — the old
-# self-recursive version hit Ansible's max recursion depth on a real multi-hour job;
-# looping from here keeps stack depth constant. | list on range() — confirmed live:
-# some Ansible/Jinja combinations reject a bare range object in a loop.
-- name: Poll and report oc-mirror progress until it completes
-  include_tasks: _poll_oc_mirror_progress.yml
-  loop: "{{ range(0, (oc_mirror_job_timeout / oc_mirror_poll_interval) | round(0, 'ceil') | int + 1) | list }}"
+# for transient pull failures mid-mirror, see defaults/main.yaml. Only the first
+# batch pulls the platform release + additionalImages — every batch writes into the
+# same growing archive/cache either way, so this only affects which single
+# invocation does that one-time work, not the final result.
+- name: Mirror each operator batch to disk (requires internet access + the real pull secret)
+  include_tasks: _mirror_operator_batch.yml
+  loop: "{{ _oc_mirror_operator_batches }}"
   loop_control:
-    loop_var: _poll_iteration
-    label: "poll {{ _poll_iteration }}"
-  when: _stage_mirror_status is not defined or not _stage_mirror_status.finished
-
-# A bare rc/stderr dump left the operator to dig through the logs by hand — confirmed
-# live, a pinned operator channel no longer in the catalog surfaced this way. Grep for
-# likely-relevant lines so the failure message is actionable on its own.
-- name: Collect likely-relevant error lines from oc-mirror's own logs
-  shell: >
-    grep -rihE "error|not found|invalid|failed|unauthorized" {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log 2>/dev/null | tail -n 30
-  register: _stage_mirror_error_lines
-  changed_when: false
-  failed_when: false
-  when: _stage_mirror_status.rc | default(0) != 0
-
-# oc-mirror v2's exit code alone isn't reliable (Red Hat KB 7062641/OCPBUGS-49880) —
-# check mirroring_errors_*.txt instead. Confirmed live: this previously failed the
-# play outright on rc!=0 alone, before the archive-gap scan below ever ran, on a run
-# that had actually succeeded. See this role's README.
-- name: Check for oc-mirror's own generated error-summary file(s)
-  find:
-    paths: "{{ oc_mirror_workspace }}/archive/working-dir"
-    patterns: "mirroring_errors_*.txt"
-    recurse: true
-  register: _stage_mirror_error_files
-  when: _stage_mirror_status.rc | default(0) != 0
-
-- name: Read oc-mirror's own error-summary file(s), if any were written
-  slurp:
-    src: "{{ item.path }}"
-  loop: "{{ _stage_mirror_error_files.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path }}"
-  register: _stage_mirror_error_file_contents
-  when: _stage_mirror_status.rc | default(0) != 0 and _stage_mirror_error_files.matched | default(0) > 0
-
-- name: Warn (don't fail) if oc-mirror exited nonzero but wrote no real error content
-  debug:
-    msg: |-
-      oc-mirror exited nonzero (rc={{ _stage_mirror_status.rc }}) but wrote no
-      mirroring_errors_*.txt content under {{ oc_mirror_workspace }}/archive/working-dir/ —
-      per Red Hat KB 7062641/OCPBUGS-49880, oc-mirror v2's exit code alone isn't a
-      reliable signal. Continuing; the archive-gap scan below is the real check for
-      whether this mirror is actually usable.
-  when:
-    - _stage_mirror_status.rc | default(0) != 0
-    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) == 0
-
-- name: Fail if oc-mirror's own error-summary file reports real failures
-  fail:
-    msg: |-
-      oc-mirror reported real failures (mirroring_errors_*.txt under
-      {{ oc_mirror_workspace }}/archive/working-dir/):
-      {{ (_stage_mirror_error_file_contents.results | map(attribute='content') | map('b64decode') | join('\n---\n')) }}
-      Likely-relevant lines from {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log:
-      {{ _stage_mirror_error_lines.stdout | default('') | trim | default('(none matched)', true) }}
-      A common cause: an operator package/channel pinned in oc_mirror_operator_packages
-      (staging/roles/common/stage_mirror_content/defaults/main.yaml) no longer exists
-      in the current catalog — see that file's comments and this role's README
-      ("Updating a mirrored operator's channel") for the two places a channel bump
-      needs to land together.
-  when:
-    - _stage_mirror_status.rc | default(0) != 0
-    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) > 0
+    loop_var: _batch_packages
+    index_var: _batch_index
+    label: "batch {{ _batch_index + 1 }}/{{ _oc_mirror_operator_batches | length }}"
+  vars:
+    _batch_include_platform: "{{ _batch_index == 0 }}"
+    _batch_label: "batch {{ _batch_index + 1 }}/{{ _oc_mirror_operator_batches | length }}"
 
 # oc-mirror v2's exported archive can leave blob content out for a repo while still
 # writing its tag/revision pointer files — deploy_mirror_registry then fails with
