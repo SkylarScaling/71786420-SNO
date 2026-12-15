@@ -533,12 +533,12 @@ no reference rescue image has been built/staged yet.
   re-mirrored operator channel bump would never actually reach OLM's in-cluster
   `CatalogSource` (confirmed-by-design gap, see that role's README). Rollback is via
   OADP restore, not `oc adm upgrade` rollback — SNO has no second control plane to
-  fail over to. After the OCP upgrade completes, the role runs `oc adm prune images`
-  (`sno_upgrade_prune_images`, default on) to reclaim space from superseded
-  release/operator/machine-os images — this is a disk-constrained single-node cluster
-  on a fixed RAID5 pool, and the upgrade itself doesn't purge anything. The on-cluster
-  Quay registry (`configure_onprem_quay`, application images) has no equivalent
-  GC/retention policy configured yet — see that role's and `sno_upgrade`'s READMEs.
+  fail over to. The role's optional `oc adm prune images` step (`sno_upgrade_prune_images`,
+  default off) only applies to the integrated image registry, which is disabled on
+  bare metal, so it is a no-op here. Superseded content in the bastion's mirror
+  registry and the on-cluster Quay registry (`configure_onprem_quay`, application
+  images) has no GC/retention automation yet — see `sno_upgrade`'s README "Image
+  pruning".
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind
   `simulate_node_failure_confirm: true`.
 - **Must-gather / support escalation**: not yet automated as a role — customer's

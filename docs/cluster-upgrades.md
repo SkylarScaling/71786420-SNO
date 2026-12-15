@@ -64,9 +64,8 @@ ansible-playbook upgrade-sno.yaml -e sno_upgrade_confirm=true
 Add `-e '{"sno_upgrade_ack_keys": ["<ack-key-1>", "<ack-key-2>"]}'` if the target
 version's release notes call for acknowledging one or more removed-API/known-issue
 gates (check the release notes for `ack-*` ConfigMap keys before running). Waits for
-the `ClusterVersion` to report `Completed` at the target version, then prunes
-superseded release/operator images (disk-constrained, single-node, fixed RAID5 pool —
-see [`roles/ocp/sno_upgrade`](../bastion/roles/ocp/sno_upgrade/README.md)).
+the `ClusterVersion` to report `Completed` at the target version (image pruning is
+optional and off by default — see [`roles/ocp/sno_upgrade`](../bastion/roles/ocp/sno_upgrade/README.md)).
 
 ### Why the digest, not just the version
 
@@ -204,8 +203,9 @@ right:
   finished mirroring before `sno_upgrade` triggers the `ClusterVersion` change —
   confirm `mirror-refresh.yaml` completed successfully first.
 - No automated retention/garbage-collection for `roles/ocp/configure_onprem_quay`'s
-  application-image registry — only the cluster's own internal registry is pruned
-  after an OCP upgrade. See `sno_upgrade`'s README.
+  application-image registry, nor for the bastion's mirror registry — post-upgrade
+  image pruning is off by default (the integrated registry it targets is disabled on
+  bare metal). See `sno_upgrade`'s README "Image pruning".
 - Multi-hop OCP upgrade sequencing (§1, "Multi-hop jumps") has to be worked out
   against the target version's release notes each time — nothing here automates
   discovering the required hop sequence.
