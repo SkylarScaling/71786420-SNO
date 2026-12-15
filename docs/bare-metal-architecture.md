@@ -214,6 +214,10 @@ Every feature role below that installs an operator has a corresponding
 research: omitting it doesn't mean "catalog-default channel" the way an earlier
 version of this repo assumed, it means oc-mirror mirrors the head of *every* channel
 that package has ever published, a real contributor to excess mirror size.
+`oc_mirror_operator_packages_extra` mirrors any additional operator this repo has no
+built-in entry for — see `docs/cluster-upgrades.md` "Adding a new operator" for the
+full procedure and how to avoid IDMS/ITMS conflicts with operators mirrored through a
+separate, customer-owned process.
 
 `oc-mirror` mirrors operators in fixed-size batches
 (`oc_mirror_operator_batch_size`, default 5), not all at once — confirmed live,

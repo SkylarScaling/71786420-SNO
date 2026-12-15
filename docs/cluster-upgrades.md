@@ -133,11 +133,68 @@ oc get csv -n <namespace>
 
 ### Adding a new operator (not just bumping a channel)
 
-Set `oc_mirror_operator_packages_extra` in `staging/inventory/inventory.yaml` instead
-of editing `stage_mirror_content`'s own defaults, then follow steps 2–4 above. There
-is no step 5 for a brand-new operator this repo doesn't already have a
-`roles/ocp/configure_*` role for — mirroring it only makes it available to OLM, it
-doesn't install or configure it.
+This applies equally whether the operator is being added at first install or bolted
+on later — there's no separate "initial install" procedure, since `stage_mirror_content`
+re-renders the same `oc_mirror_operator_packages` list (built-ins + extras) on every
+`stage-and-package.yaml` run regardless of whether a cluster exists yet.
+
+1. Add an entry to `oc_mirror_operator_packages_extra` in
+   `staging/inventory/inventory.yaml`'s `vars:` block — **don't** edit
+   `stage_mirror_content`'s own `defaults/main.yaml` just to add one operator. Same
+   shape as the built-in list: a bare string for the catalog default, or a `{name,
+   channel, catalog?}` dict to pin a specific channel/non-default catalog. Pin an
+   explicit `channel` — see `stage_mirror_content`'s README "Operator packages
+   mirrored" for why omitting it mirrors far more than intended.
+   ```yaml
+   oc_mirror_operator_packages_extra:
+     - { name: rhods-operator, channel: stable }
+   ```
+2. Follow steps 2–4 above (re-mirror on staging, copy the bundle, `mirror-refresh.yaml`
+   on the bastion) — identical to a channel bump. `mirror-refresh.yaml` re-applies the
+   IDMS/ITMS and re-creates the `redhat-operators`/`certified-operators`/etc.
+   `CatalogSource`s, which is what actually makes the new package resolvable via OLM.
+3. If a cluster already exists, confirm the package is now visible:
+   ```bash
+   oc get packagemanifest <new-operator-name>
+   ```
+   There is no step 5 for an operator this repo doesn't already have a
+   `roles/ocp/configure_*` role for — mirroring it only makes it available to OLM via
+   the usual `Subscription`/`OperatorGroup` you create yourself (or the application
+   team's own tooling creates); it doesn't install or configure anything.
+
+#### Avoiding IDMS/ITMS conflicts with operators mirrored outside this pipeline
+
+A customer may already have their own `ImageDigestMirrorSet`/`ImageTagMirrorSet`
+objects for operators mirrored through a separate process this repo doesn't know
+about (e.g. hand-mirrored OCP AI/RHODS content — see the worked example this section
+used to field as a one-off question). Two things make this safe, and one thing to get
+right:
+
+- **IDMS/ITMS are cluster-scoped and additive.** The Machine Config Operator merges
+  the mirror rules from *every* `ImageDigestMirrorSet`/`ImageTagMirrorSet` object on
+  the cluster into one rendered `/etc/containers/registries.conf` — it does not matter
+  how many separate objects exist, as long as each has its own `metadata.name`. This
+  repo's automation never touches, lists, or needs to know about any IDMS/ITMS object
+  it didn't create itself.
+- **This repo's own generated objects use fixed names and are only ever re-applied in
+  place, never deleted/recreated.** `configure_mirror_catalog_sources` always applies
+  the same two files — `idms-oc-mirror.yaml`/`itms-oc-mirror.yaml` — that oc-mirror v2
+  itself regenerates on every `deploy_mirror_registry` push. The object's
+  `metadata.name` inside those files follows oc-mirror's own deterministic naming
+  (confirm the exact value with `oc get imagedigestmirrorset,imagetagmirrorset` once a
+  cluster exists — expect something consistently named across runs, not a random
+  suffix). **The one real way to create a conflict is naming a customer-managed
+  IDMS/ITMS object with that same name** — don't reuse whatever name `oc get
+  imagedigestmirrorset` shows for this repo's own object when hand-rolling one for
+  something else.
+- **Prefer folding an operator into this pipeline (step 1 above) over hand-rolling a
+  separate IDMS/ITMS for it**, whenever the operator needs to stay in sync with this
+  repo's ongoing upgrade/refresh flow (channel bumps, OCP version bumps,
+  `mirror-refresh.yaml` re-runs). A manually-created IDMS/ITMS outside this pipeline
+  has no automated refresh at all — it's correct only until whatever one-off mirror
+  run produced it goes stale. Reserve a hand-rolled IDMS/ITMS for content that is
+  genuinely mirrored by a completely separate, customer-owned process this repo will
+  never manage.
 
 ---
 

@@ -264,6 +264,22 @@ live mirrored catalog — it ships channels more frequently than the others, so 
 with `oc get packagemanifest cluster-observability-operator -o
 jsonpath='{.status.channels[*].name}'` once a cluster exists.
 
+### Mirroring an operator this repo doesn't already know about
+
+`oc_mirror_operator_packages_extra` (`defaults/main.yaml`, default `[]`) is appended
+to the end of the built-in list above — set it in `staging/inventory/inventory.yaml`'s
+`vars:` block (not here) to mirror an operator this repo has no built-in entry for
+(e.g. a customer-specific operator, or Red Hat AI/OCP AI add-ons). Same shape as every
+entry above: a bare string for the catalog default, or a `{name, channel, catalog?}`
+dict to pin one explicitly — same "must pin an explicit channel" rule applies. Entries
+here fall into whichever batch they land in positionally (see "Batched mirroring"
+below) — not isolated into their own batch — but the **full**, unbatched
+`imageset-config.yaml` that actually ships to the bastion always includes every extra
+entry regardless of batching, so this has no effect on what ultimately gets mirrored.
+See `docs/cluster-upgrades.md` "Adding a new operator" for the full install/upgrade
+procedure and how to avoid IDMS/ITMS conflicts with any operator mirrored outside this
+pipeline entirely.
+
 ### Updating a mirrored operator's channel
 
 A pinned channel in `operator_catalog` is read by two different tools at two

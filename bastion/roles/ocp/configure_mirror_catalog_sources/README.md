@@ -66,6 +66,23 @@ every time, right after `deploy_mirror_registry`, so a re-mirror always reaches 
 cluster. See `docs/cluster-upgrades.md` for the full operator-upgrade procedure this
 is part of.
 
+## IDMS/ITMS naming and conflicts with customer-managed objects
+
+The IDMS/ITMS objects this role applies always come from the same two generated
+filenames (`idms-oc-mirror.yaml`/`itms-oc-mirror.yaml`) and are applied in place via
+`oc apply -f` on every run — never deleted/recreated, so oc-mirror's own
+`metadata.name` for them stays stable across repeated `mirror-refresh.yaml` runs
+(confirm the exact name with `oc get imagedigestmirrorset,imagetagmirrorset` once a
+cluster exists). IDMS/ITMS are cluster-scoped and additive — the Machine Config
+Operator merges every such object's mirror rules together regardless of how many
+exist, so a customer's own hand-created IDMS/ITMS (e.g. for an operator mirrored
+through a separate, customer-owned process) coexists safely as long as it uses a
+different `metadata.name` than this role's own object. See
+`docs/cluster-upgrades.md` "Adding a new operator" → "Avoiding IDMS/ITMS conflicts
+with operators mirrored outside this pipeline" for the full guidance, including why
+folding a new operator into `oc_mirror_operator_packages_extra` is usually preferable
+to a hand-rolled IDMS/ITMS.
+
 ## A second, related gap this doesn't cover
 
 Several `*_channel` defaults elsewhere in this repo (`configure_lvms`'s
