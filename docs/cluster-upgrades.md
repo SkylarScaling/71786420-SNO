@@ -217,10 +217,11 @@ right:
 - No automated pre-check that the OCP target version's release content actually
   finished mirroring before `sno_upgrade` triggers the `ClusterVersion` change —
   confirm `mirror-refresh.yaml` completed successfully first.
-- No automated retention/garbage-collection for `roles/ocp/configure_onprem_quay`'s
-  application-image registry, — post-upgrade image pruning in `sno_upgrade` is off by default (the integrated
+- Post-upgrade image pruning in `sno_upgrade` is off by default (the integrated
   registry it targets is disabled on bare metal). The bastion's mirror registry is
-  pruned separately (§1d).
+  pruned separately (§1d); `roles/ocp/configure_onprem_quay`'s application images are
+  governed by its own retention policy, not by upgrades (see its README "Image
+  retention").
 - Multi-hop OCP upgrade sequencing (§1, "Multi-hop jumps") has to be worked out
   against the target version's release notes each time — nothing here automates
   discovering the required hop sequence.

@@ -20,3 +20,9 @@ stringData:
     DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: ["default"]
     DISTRIBUTED_STORAGE_PREFERENCE: ["default"]
     FEATURE_PROXY_STORAGE: true
+{% if quay_auto_prune_enabled | bool %}
+    FEATURE_AUTO_PRUNE: true
+    DEFAULT_NAMESPACE_AUTOPRUNE_POLICY:
+      method: {{ quay_auto_prune_method }}
+      value: {{ quay_auto_prune_value | to_json }}
+{% endif %}

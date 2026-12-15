@@ -539,8 +539,8 @@ no reference rescue image has been built/staged yet.
   registry is removed on request by `prune_mirror_registry`
   (`bastion/playbooks/prune-mirror-registry.yaml`, oc-mirror v2 delete, dry run by
   default). The on-cluster Quay registry (`configure_onprem_quay`, application
-  images) has no GC/retention automation yet — see `sno_upgrade`'s README "Image
-  pruning".
+  images) has a registry-wide auto-prune retention policy (default: newest 3 tags per
+  repository, `quay_auto_prune_*`) — see that role's README "Image retention".
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind
   `simulate_node_failure_confirm: true`.
 - **Must-gather / support escalation**: not yet automated as a role — customer's

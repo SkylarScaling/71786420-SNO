@@ -101,16 +101,13 @@ run this role) — don't try to skip straight to the final target in one
 `desiredUpdate` if the graph doesn't support it. Confirm the exact required hop
 sequence against the target version's release notes at the time of the upgrade.
 
-## Known gap: on-cluster Quay (application images) has no pruning here
+## On-cluster Quay (application images)
 
 The optional pruning step above only covers the cluster's own integrated image
-registry (disabled by default on bare metal). It does **not**
-touch `roles/ocp/configure_onprem_quay`'s long-term, post-install registry, which
-serves application images and has no garbage-collection/tag-expiration policy
-configured anywhere in that role today. Confirm an actual retention policy with the
-customer (Quay's time-machine/tag-expiration settings are namespace-level, not a
-one-shot prune command) before relying on that registry not filling the same RAID5
-pool over time — not fixed here, flagged as a gap.
+registry (disabled by default on bare metal). The application-image registry
+(`roles/ocp/configure_onprem_quay`) isn't affected by upgrades; its growth is bounded
+by a registry-wide auto-prune policy configured in that role — see its README "Image
+retention".
 
 ## Upgrading operators
 
