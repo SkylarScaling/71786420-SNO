@@ -244,18 +244,25 @@ feature role pulls directly (not via an operator Subscription/bundle) that
 (`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
 `kubernetes-nmstate-operator`, `cincinnati-operator`, `local-storage-operator`,
 `nginx-gateway-fabric`) mirrored purely for the application teams' own OLM use — none
-of this repo's `roles/ocp/configure_*` roles install or consume them, so they have no
-matching `operator_catalog` entry. `nginx-gateway-fabric` pins `catalog: certified`
-since it isn't in `redhat-operators`; the rest explicitly pin their catalog's default
-channel (`stable`/`stable`/`stable`/`v1`/`stable` respectively, confirmed against each
-package's public catalog listing 2026-12-15) — **every package here must pin an
-explicit `channel`**, never rely on omitting it to mean "default channel only": see
-`defaults/main.yaml`'s comment above this block for the confirmed oc-mirror v2
-behavior that bug relied on incorrectly. `cluster-observability-operator`'s `stable`
-pin specifically is unverified against the live mirrored catalog — it ships channels
-more frequently than the other five, so confirm with `oc get packagemanifest
-cluster-observability-operator -o jsonpath='{.status.channels[*].name}'` once a
-cluster exists.
+of this repo's `roles/ocp/configure_*` roles install or consume them, but as of
+2026-12-15 they're still sourced from `operator_catalog` the same way as every other
+operator here, for one single edit location. `nginx-gateway-fabric` also pins
+`catalog: certified` in `operator_catalog` since it isn't in `redhat-operators`.
+
+**Every package here must pin an explicit `channel`**, never rely on omitting it to
+mean "default channel only": see `defaults/main.yaml`'s comment above this block for
+the confirmed oc-mirror v2 behavior that bug relied on incorrectly. Prefer a real
+version-specific channel over a bare `stable`/`v1` wherever the catalog actually
+publishes one — `local-storage-operator` genuinely version-pins (`stable-4.X`,
+matching every other operator in this list). The other four
+(`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
+`kubernetes-nmstate-operator`, `cincinnati-operator`) only ever publish a single bare
+channel (`stable` or, for `cincinnati-operator`, `v1`) — confirmed against each
+package's public catalog listing/Red Hat docs 2026-12-15, not a shortcut taken here.
+`cluster-observability-operator`'s `stable` pin specifically is unverified against the
+live mirrored catalog — it ships channels more frequently than the others, so confirm
+with `oc get packagemanifest cluster-observability-operator -o
+jsonpath='{.status.channels[*].name}'` once a cluster exists.
 
 ### Updating a mirrored operator's channel
 

@@ -131,6 +131,18 @@ all:
       tempo:         { channel: stable }                         # configure_opentelemetry (tempo)
       metallb:       { channel: stable }                         # configure_metallb
       quay:          { channel: stable-3.13 }                    # configure_onprem_quay
+      # App-team-only operators mirrored for OLM install, not consumed by any
+      # roles/ocp/configure_* role (see stage_mirror_content's README/defaults).
+      # local-storage-operator genuinely version-pins like the entries above
+      # (confirmed via Red Hat docs); the other four only ever publish a bare
+      # `stable`/`v1` channel — no version-specific alternative exists to pin
+      # instead, confirmed 2026-12-15 (see stage_mirror_content's README).
+      local-storage:                { channel: stable-4.22 }
+      cluster-observability:        { channel: stable }
+      custom-metrics-autoscaler:    { channel: stable }
+      kubernetes-nmstate:           { channel: stable }
+      cincinnati:                   { channel: v1 }
+      nginx-gateway-fabric:         { channel: stable, catalog: certified }
 
     # odf-operator's own fixed sub-package list — see configure_mcg's README ("Why
     # odf-operator needs so many sub-packages mirrored"). All pinned to

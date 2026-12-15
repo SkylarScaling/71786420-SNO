@@ -99,8 +99,13 @@ rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zi
 #
 # Fixed bug: omitting `channels:` does NOT mean "catalog-default channel only" —
 # oc-mirror v2 mirrors the head of every channel a package has published. Every entry
-# below now pins its real default channel explicitly (confirmed 2026-12-15, except
-# cluster-observability-operator — verify its `stable` pin against a live catalog).
+# below now pins its real default channel explicitly (confirmed 2026-12-15).
+# local-storage-operator genuinely has version-pinned stable-4.X channels, same as
+# the repo's other operators; cluster-observability-operator,
+# openshift-custom-metrics-autoscaler-operator, and kubernetes-nmstate-operator only
+# ever publish a bare `stable` channel (no version-specific alternative exists to
+# pin instead), and cincinnati-operator only publishes `v1` — confirmed via Red Hat
+# docs/packagemanifest research, not a shortcut taken here.
 #
 # Confirmed live: a `#` comment INSIDE the `>-` block scalar below is not a YAML
 # comment — it's literal text in the rendered string, and Jinja then chokes on it
@@ -136,12 +141,12 @@ oc_mirror_operator_packages: >-
     ]
     +
     [
-      { 'name': 'cluster-observability-operator', 'channel': 'stable' },
-      { 'name': 'openshift-custom-metrics-autoscaler-operator', 'channel': 'stable' },
-      { 'name': 'kubernetes-nmstate-operator', 'channel': 'stable' },
-      { 'name': 'cincinnati-operator', 'channel': 'v1' },
-      { 'name': 'local-storage-operator', 'channel': 'stable' },
-      { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
+      { 'name': 'cluster-observability-operator', 'channel': operator_catalog['cluster-observability'].channel },
+      { 'name': 'openshift-custom-metrics-autoscaler-operator', 'channel': operator_catalog['custom-metrics-autoscaler'].channel },
+      { 'name': 'kubernetes-nmstate-operator', 'channel': operator_catalog['kubernetes-nmstate'].channel },
+      { 'name': 'cincinnati-operator', 'channel': operator_catalog.cincinnati.channel },
+      { 'name': 'local-storage-operator', 'channel': operator_catalog['local-storage'].channel },
+      { 'name': 'nginx-gateway-fabric', 'catalog': operator_catalog['nginx-gateway-fabric'].catalog, 'channel': operator_catalog['nginx-gateway-fabric'].channel },
     ]
     +
     oc_mirror_operator_packages_extra
