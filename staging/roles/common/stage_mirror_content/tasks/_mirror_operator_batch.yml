@@ -1,7 +1,10 @@
 ---
-# Mirrors one operator batch to disk — looped from main.yaml. Not meant to run
-# standalone: relies on _batch_packages/_batch_include_platform/_batch_label. See
-# README "Batched mirroring".
+# Mirrors one pass (an operator batch, or the additional images) to disk — looped from
+# main.yaml. Not meant to run standalone: relies on _pass/_batch_label. See README
+# "Batched mirroring".
+
+- name: "Check free disk space for {{ _batch_label }}"
+  include_tasks: _check_free_space.yml
 
 - name: "Render the oc-mirror ImageSetConfiguration for {{ _batch_label }}"
   template:
@@ -9,15 +12,17 @@
     dest: "{{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml"
     mode: '0600'
   vars:
-    _imageset_packages: "{{ _batch_packages }}"
-    _imageset_include_platform: "{{ _batch_include_platform }}"
+    _imageset_packages: "{{ _pass.packages }}"
+    _imageset_include_platform: "{{ _pass.platform }}"
+    _imageset_include_operators: "{{ _pass.operators }}"
+    _imageset_include_additional: "{{ _pass.additional }}"
 
 - name: "Mirror {{ _batch_label }} to disk (requires internet access + the real pull secret)"
   command: >
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_workspace }}/cache
+    --cache-dir {{ oc_mirror_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"

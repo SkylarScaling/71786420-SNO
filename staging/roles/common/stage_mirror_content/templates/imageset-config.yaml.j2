@@ -4,11 +4,12 @@ kind: ImageSetConfiguration
 # is gone; v2 tracks state in its own cache dir instead (see --cache-dir on the
 # oc-mirror invocations in tasks/main.yaml / deploy_mirror_registry).
 #
-# _imageset_packages/_imageset_include_platform let tasks/main.yaml render this
-# once per operator batch (see README "Batched mirroring") — both default to the
-# full/unbatched behavior when unset.
+# The _imageset_* vars let tasks/main.yaml render this once per mirror pass (see
+# README "Batched mirroring") — all default to the full, single-pass config when unset.
 {% set _packages = _imageset_packages | default(oc_mirror_operator_packages) %}
 {% set _include_platform = _imageset_include_platform | default(true) %}
+{% set _include_operators = _imageset_include_operators | default(true) %}
+{% set _include_additional = _imageset_include_additional | default(true) %}
 mirror:
 {% if _include_platform %}
   platform:
@@ -26,7 +27,7 @@ mirror:
         minVersion: {{ openshift_version }}
         maxVersion: {{ openshift_version }}
 {% endif %}
-{% if _packages %}
+{% if _include_operators and _packages %}
 {% set ocp_xy = openshift_version.split('.')[:2] | join('.') %}
 {#
   Not every package here ships in redhat-operator-index — e.g. grafana-operator and
@@ -70,15 +71,15 @@ mirror:
 {% endif %}
 {% endfor %}
 {% endfor %}
-{% else %}
+{% elif _include_operators %}
   operators:
     - catalog: "registry.redhat.io/redhat/redhat-operator-index:v{{ openshift_version.split('.')[:2] | join('.') }}"
       packages: []   # empty mirrors the ENTIRE catalog — set oc_mirror_operator_packages in inventory to limit this
 {% endif %}
-{% if _include_platform %}
-{% if oc_mirror_additional_images %}
+{% if _include_additional %}
+{% if oc_mirror_additional_images_effective %}
   additionalImages:
-{% for image in oc_mirror_additional_images %}
+{% for image in oc_mirror_additional_images_effective %}
     - name: {{ image }}
 {% endfor %}
 {% else %}

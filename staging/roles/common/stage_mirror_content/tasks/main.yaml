@@ -178,18 +178,29 @@
   set_fact:
     _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
 
-# Only the first batch pulls the platform release + additionalImages (one-time
-# work); every batch writes into the same growing archive/cache.
-- name: Mirror each operator batch to disk (requires internet access + the real pull secret)
+# The platform release rides with the first operator batch; additional images get
+# their own final pass. All passes write into the same cache/archive.
+- name: Build the list of mirror passes
+  set_fact:
+    _oc_mirror_passes: >-
+      {%- set ns = namespace(p=[]) -%}
+      {%- for b in _oc_mirror_operator_batches -%}
+      {%- set _ = ns.p.append({'packages': b, 'operators': true, 'platform': loop.first, 'additional': false}) -%}
+      {%- endfor -%}
+      {%- if oc_mirror_additional_images_effective | length > 0 -%}
+      {%- set _ = ns.p.append({'packages': [], 'operators': false, 'platform': false, 'additional': true}) -%}
+      {%- endif -%}
+      {{ ns.p }}
+
+- name: Mirror each pass to disk (requires internet access + the real pull secret)
   include_tasks: _mirror_operator_batch.yml
-  loop: "{{ _oc_mirror_operator_batches }}"
+  loop: "{{ _oc_mirror_passes }}"
   loop_control:
-    loop_var: _batch_packages
-    index_var: _batch_index
-    label: "batch {{ _batch_index + 1 }}/{{ _oc_mirror_operator_batches | length }}"
+    loop_var: _pass
+    index_var: _pass_index
+    label: "pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }}"
   vars:
-    _batch_include_platform: "{{ _batch_index == 0 }}"
-    _batch_label: "batch {{ _batch_index + 1 }}/{{ _oc_mirror_operator_batches | length }}"
+    _batch_label: "{{ 'additional images' if _pass.additional else 'operator batch ' ~ (_pass_index + 1) }} (pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }})"
 
 # oc-mirror v2's exported archive can leave blob content out for a repo while still
 # writing its tag/revision pointer files — deploy_mirror_registry then fails with
@@ -199,7 +210,7 @@
 # before surfacing the failure to the operator.
 - name: Scan the mirrored archive for any repository with missing blobs
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
   register: _archive_gap_scan_1
@@ -222,7 +233,7 @@
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_workspace }}/cache
+    --cache-dir {{ oc_mirror_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"
@@ -233,7 +244,7 @@
 
 - name: Re-scan the archive after the self-heal retry
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
   register: _archive_gap_scan_2
@@ -254,7 +265,7 @@
 # merged into deploy_mirror_registry's own cache before the disk-to-mirror push.
 - name: Build the cache handoff for the bastion's disk-to-mirror step
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _handoff_v2_dir: "{{ release_cache_handoff_dir }}/.oc-mirror/.cache/docker/registry/v2"
   command: >-
     python3 {{ role_path }}/files/build_cache_handoff.py

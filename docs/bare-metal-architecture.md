@@ -226,8 +226,12 @@ separate, customer-owned process.
 (`oc_mirror_operator_batch_size`, default 5), not all at once — confirmed live,
 mirroring many operators in a single invocation needs disk headroom proportional to
 the whole batch's combined size at once, while the same content mirrored a few
-operators at a time stays within the same disk limit. See `stage_mirror_content`'s
-README "Batched mirroring".
+operators at a time stays within the same disk limit. Additional images are mirrored
+in their own final pass, the cache can live on a separate volume
+(`oc_mirror_cache_dir`), and `oc_mirror_min_free_gb` fails a pass early on low disk.
+Batching is per operator package and cache plus archive both stay on disk, so size
+staging at roughly twice the content. See `stage_mirror_content`'s README "Batched
+mirroring" and "Disk sizing".
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the

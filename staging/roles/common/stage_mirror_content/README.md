@@ -388,9 +388,12 @@ same growing `{{ oc_mirror_workspace }}/archive`/`cache` — oc-mirror v2's own
 incremental-mirroring design (history-tracked, `--cache-dir`-based) is what makes
 repeated invocations against the same output additive rather than each one replacing
 the last, so the final mirrored content is identical to one big unbatched run. Only
-the first batch pulls the platform release channel and `oc_mirror_additional_images`
-(`imageset-config.yaml.j2`'s `_imageset_include_platform`) — that's one-time content,
-not per-batch.
+the first batch pulls the platform release channel (`imageset-config.yaml.j2`'s
+`_imageset_include_platform`) — that's one-time content, not per-batch.
+`oc_mirror_additional_images` get their own final pass, after the operator batches, so
+a large image list doesn't add to the first batch's footprint and a failure there
+doesn't redo the operator work. Batches are per operator **package**: a single large
+operator (e.g. `rhods-operator`, ~148 images / ~390 GB) is never split.
 
 The archive-gap scan/self-heal retry and the cache handoff (below) still run once,
 after all batches complete, against the fully-populated cache — unchanged from
@@ -398,10 +401,34 @@ before batching existed. Error-checking (`mirroring_errors_*.txt`) happens per b
 instead, inside `_mirror_operator_batch.yml`, so an early batch's failure can't be
 masked by a later batch succeeding and overwriting the same registered variables.
 
+Batching bounds one invocation's working set, not the total: the cache and the
+finished archives accumulate in the same workspace, so the end-of-run footprint is
+roughly twice the mirrored content. See "Disk sizing" below.
+
 Lower `oc_mirror_operator_batch_size` further if disk is still tight even at the
 default; raise it to reduce the number of separate `oc-mirror` invocations once disk
 headroom isn't a concern (fewer, larger invocations trade disk headroom for a
 simpler/faster run — there's no "unbatched" option, minimum is 1).
+
+## Disk sizing
+
+`oc-mirror` needs the blob cache **and** the tar archives on disk at once, so plan for
+about twice the content size (measured: `rhods-operator` alone ~392 GB cache + ~392 GB
+archive; with 48 RHOAI additional images ~662 GB cache). `package_bastion_bundle` then
+builds the final bundle `tar.gz` from hardlinked content, which needs roughly another
+copy of the archive.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `staging_root_dir` | `/opt/staging` | Move the whole workspace to a larger volume |
+| `oc_mirror_cache_dir` | `<workspace>/cache` | Put the cache on a separate volume from the archive, so each needs only its own share |
+| `oc_mirror_min_free_gb` | `0` | Fail at the start of each pass if the archive or cache volume has less free (0 = only log free space) |
+| `oc_mirror_additional_images_exclude_regex` | `""` | Skip additional images matching the regex, e.g. `cuda\|rocm` when there are no GPUs |
+
+Every pass logs free space on both volumes, so a shortfall shows up before a
+multi-hour pass rather than at tar creation. Unverified against a live run: the new
+`oc_mirror_cache_dir` split and the separate additional-images pass (rendered and
+syntax-checked only).
 
 ## `oc_mirror_job_timeout`: a hard kill ceiling, shared by every batch and the self-heal retry
 

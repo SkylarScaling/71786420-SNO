@@ -54,6 +54,14 @@ oc_mirror_poll_interval: 60
 # disk headroom proportional to the whole batch. See README "Batched mirroring".
 oc_mirror_operator_batch_size: 5
 
+# oc-mirror's blob cache. Can point at a different volume than the archive (under
+# oc_mirror_workspace) so each needs only its own share of disk.
+oc_mirror_cache_dir: "{{ oc_mirror_workspace }}/cache"
+
+# Fail before each pass if the archive or cache volume has less than this many GiB
+# free (0 = only report free space). See README "Disk sizing".
+oc_mirror_min_free_gb: 0
+
 # mirror-registry is served via developers.redhat.com/content-gateway (the old URL 404s,
 # "latest" needs a cookie). mirror_registry_version is pinned in inventory.yaml.
 mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw/mirror-registry/{{ mirror_registry_version }}/mirror-registry-amd64.tar.gz"
@@ -135,3 +143,11 @@ oc_mirror_additional_images:
   # Confirmed live: rhel9/openssh-client doesn't exist in the catalog — support-tools
   # is the real RHEL9 image that ships an ssh client.
   - registry.redhat.io/rhel9/support-tools:latest
+
+# Regex; additional images matching it are skipped (e.g. 'cuda|rocm' without GPUs).
+oc_mirror_additional_images_exclude_regex: ""
+
+# What's actually mirrored (and shipped in the bastion's imageset-config.yaml).
+oc_mirror_additional_images_effective: >-
+  {{ (oc_mirror_additional_images | reject('search', oc_mirror_additional_images_exclude_regex) | list)
+     if oc_mirror_additional_images_exclude_regex else oc_mirror_additional_images }}

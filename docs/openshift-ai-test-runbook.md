@@ -37,8 +37,15 @@ distributed training and GPUs need extra operators/storage and are out of scope 
 - [ ] Open Data Hub is not installed (`oc get csv -A | grep -i opendatahub` is empty).
 - [ ] The staging host can reach `registry.redhat.io` **and `quay.io`** (the Ray and
       fms-hf-tuning images are on `quay.io/modh`).
-- [ ] Roughly **75 GB+** free under `staging_root_dir` on staging and on the bastion
-      mirror registry's storage (less if you drop the GPU images in step 2).
+- [ ] **Large free disk under `staging_root_dir`.** A test run measured ~392 GB of
+      cache for `rhods-operator` alone (148 images) and ~662 GB with the 48
+      `additionalImages`; archives need about the same again. The mirroring step now
+      runs the additional images as their own pass, can put the cache on a separate
+      volume (`oc_mirror_cache_dir`), and fails early below `oc_mirror_min_free_gb`
+      (set it, e.g. to the expected total). See `stage_mirror_content`'s README
+      "Disk sizing". Skipping CUDA/ROCm images (step 2) cuts the size substantially.
+      The bastion registry needs space for the full content (~660 GB, less without
+      GPU images).
 
 ## 1. Confirm 3.5.5 is the channel head (staging)
 
@@ -61,8 +68,6 @@ Download the helper file and print its image list:
 curl -sLO https://raw.githubusercontent.com/red-hat-data-services/rhoai-disconnected-install-helper/main/rhoai-3.5.5-imagesetconfig.yaml
 python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1])); print("\n".join("      - " + i["name"] for i in d["mirror"]["additionalImages"]))' \
   rhoai-3.5.5-imagesetconfig.yaml > rhoai-images.txt
-# Optional, no GPUs: drop the CUDA/ROCm images to cut the size substantially
-grep -viE 'cuda|rocm' rhoai-images.txt > rhoai-images-cpu.txt
 ```
 
 In `staging/inventory/inventory.yaml` (`vars:`), add:
@@ -74,7 +79,12 @@ In `staging/inventory/inventory.yaml` (`vars:`), add:
     oc_mirror_additional_images:
       # Setting this replaces the role's default list — keep its current entries
       # (staging/roles/common/stage_mirror_content/defaults/main.yaml), then append:
-      # <paste the contents of rhoai-images.txt or rhoai-images-cpu.txt here>
+      # <paste the contents of rhoai-images.txt here>
+
+    # No GPUs: skip the CUDA/ROCm images (48 -> 21) instead of editing the list
+    oc_mirror_additional_images_exclude_regex: "cuda|rocm"
+    # Optional guard, e.g. fail a pass below 900 GiB free
+    oc_mirror_min_free_gb: 900
 ```
 
 ## 3. Mirror and transfer
