@@ -159,3 +159,8 @@ oc_mirror_additional_images_exclude_regex: ""
 oc_mirror_additional_images_effective: >-
   {{ (oc_mirror_additional_images | reject('search', oc_mirror_additional_images_exclude_regex) | list)
      if oc_mirror_additional_images_exclude_regex else oc_mirror_additional_images }}
+
+# Regexes (matched anywhere in the image reference) for images oc-mirror must skip,
+# including an operator's relatedImages — rendered into blockedImages. See README
+# "Reducing what gets mirrored".
+oc_mirror_blocked_images: []

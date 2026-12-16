@@ -86,3 +86,9 @@ mirror:
   additionalImages: []
 {% endif %}
 {% endif %}
+{% if oc_mirror_blocked_images %}
+  blockedImages:
+{% for pattern in oc_mirror_blocked_images %}
+    - name: "{{ pattern }}"
+{% endfor %}
+{% endif %}

@@ -87,6 +87,31 @@ In `staging/inventory/inventory.yaml` (`vars:`), add:
     oc_mirror_min_free_gb: 900
 ```
 
+### Reducing the size for a subset of components
+
+If only some components are enabled (e.g. Dashboard, Workbenches, AI Pipelines, Model
+Registry), skip the images for the rest. This is inferred from image names, not from a
+Red Hat component-to-image list — confirm with a Red Hat OpenShift AI SME and a test
+install before relying on it.
+
+```yaml
+    # Operator images for components that stay Removed (KServe/llm-d/vLLM, training,
+    # TrustyAI, Feast, MLflow, OGX/Llama Stack, Ray, Spark, MCP lifecycle)
+    oc_mirror_blocked_images:
+      - "/(odh-)?vllm-"
+      - "instructlab"
+      - "/odh-(training-|trainer-|th-torch-)"
+      - "/odh-(kserve|llm-d|maas-|mlserver|openvino|latency-predictor|ai-gateway|workload-variant|ogx|trustyai|ta-lmes|fms-guardrails|guardrails|built-in-detector|feast|feature-server|mlflow|kuberay|spark|mcp-lifecycle)"
+    # Additional images: unused components' images and, with NVIDIA GPUs only, ROCm
+    oc_mirror_additional_images_exclude_regex: "rocm|modh/ray|fms-hf-tuning|odh-th06"
+```
+
+On the measured run this blocks 69 of the 143 operator image repositories and keeps 28
+of the 48 additional images. Keep the images for the workbench and pipeline-runtime
+types your users actually pick; GPU workbench images are only needed if notebooks or
+pipelines run GPU work. Workbench images you don't mirror still show in the dashboard —
+disable them under Settings → Workbench images (verify), or users get `ImagePullBackOff`.
+
 ## 3. Mirror and transfer
 
 Same as any operator addition ([cluster-upgrades.md](cluster-upgrades.md) §2, steps 2–4):

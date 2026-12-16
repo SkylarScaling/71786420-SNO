@@ -421,6 +421,20 @@ default; raise it to reduce the number of separate `oc-mirror` invocations once 
 headroom isn't a concern (fewer, larger invocations trade disk headroom for a
 simpler/faster run — there's no "unbatched" option, minimum is 1).
 
+## Reducing what gets mirrored
+
+`oc_mirror_blocked_images` is a list of regexes rendered into the ImageSetConfiguration's
+`blockedImages`. A match anywhere in the image reference is skipped, **including an
+operator's relatedImages** — the only way to leave out images the bundle lists for
+components you don't enable. Tested with oc-mirror 4.22.17 on a small operator
+(`--dry-run`: 5 images, 3 with two regexes blocked); regex support needs 4.20+.
+`oc_mirror_additional_images_exclude_regex` does the same for `additionalImages`.
+
+Block only what the enabled components can't pull: anything still referenced by an
+enabled component fails with `ImagePullBackOff`. Check the effect before a long run —
+`oc-mirror --v2 --dry-run` writes the image list to `working-dir/dry-run/mapping.txt`.
+See `docs/openshift-ai-test-runbook.md` for an OpenShift AI example.
+
 ## Recovering an archive that was replaced by a rerun
 
 Symptom: `mirror_000001.tar` is far smaller than the cache (e.g. 57 GB against a
