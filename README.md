@@ -42,6 +42,10 @@ runbook for backup, export, and restore — concrete commands, not design ration
 OCP version and operator upgrades — same concrete-commands style as the backup
 runbook.
 
+[`docs/openshift-ai-test-runbook.md`](docs/openshift-ai-test-runbook.md) is a manual
+procedure for test-installing OpenShift AI using Red Hat's disconnected helper image
+list — not an automated feature of this repo.
+
 ## Status
 
 Implemented using the Agent-Based Installer pattern against the target production
