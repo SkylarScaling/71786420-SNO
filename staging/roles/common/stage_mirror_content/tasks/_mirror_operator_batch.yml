@@ -100,3 +100,7 @@
   when:
     - _stage_mirror_status.rc | default(0) != 0
     - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) > 0
+
+# oc-mirror replaces mirror_*.tar on its next run — keep this pass's tar.
+- name: "Preserve {{ _batch_label }}'s archive tar"
+  include_tasks: _stash_archive_tars.yml

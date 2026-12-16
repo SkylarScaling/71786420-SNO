@@ -94,6 +94,13 @@ succeeded, before the archive-gap scan/self-heal retry ever got a chance to run.
 
 ## Known `oc-mirror --v2` defect: multi-catalog mirror-to-disk can drop a tag's blob
 
+> **Update 2026-12-16:** the in-place self-heal retry described below is now opt-in
+> (`oc_mirror_self_heal_retry`, default `false`). A real run replaced a complete
+> 409 GB archive with a 57 GB incremental one when the retry fired, because
+> oc-mirror rewrites the tars on every run. Gap repos are carried by the cache
+> handoff instead, which reads the cache directly. If you enable the retry, the
+> existing tars are set aside first and the retry's tar is kept as the last part.
+
 Confirmed against a real run: with `oc_mirror_operator_packages` split across three
 operator catalogs (redhat/community/certified, per `defaults/main.yaml`), one
 mirror-to-disk invocation left `certified-operator-index`'s `v4.22` tag in the
@@ -383,11 +390,15 @@ that single pass. This isn't an `oc-mirror` defect, just how a single-pass
 into fixed-size groups and runs a separate `oc-mirror` invocation per group
 (`tasks/_mirror_operator_batch.yml`, looped from `tasks/main.yaml`'s "Mirror each
 operator batch to disk"), so any one invocation's peak footprint stays bounded
-regardless of how many operators are configured overall. Every batch writes into the
-same growing `{{ oc_mirror_workspace }}/archive`/`cache` — oc-mirror v2's own
-incremental-mirroring design (history-tracked, `--cache-dir`-based) is what makes
-repeated invocations against the same output additive rather than each one replacing
-the last, so the final mirrored content is identical to one big unbatched run. Only
+regardless of how many operators are configured overall. Every pass shares one cache and one
+archive directory, but **the archive is not additive on its own**: each `oc-mirror`
+run deletes the `mirror_*.tar` files already in the destination and writes only what
+its history (`archive/working-dir/.history`) hasn't archived yet (confirmed with
+oc-mirror 4.22 — a rerun with everything already archived produced a 0-blob tar).
+After each pass this role therefore moves the finished tar to
+`oc_mirror_archive_parts_dir` as the next `mirror_NNNNNN.tar`, and moves all of them
+back once the last pass is done. The bastion's disk-to-mirror step extracts every
+`mirror_*.tar` in order (tested with two separately produced tars). Only
 the first batch pulls the platform release channel (`imageset-config.yaml.j2`'s
 `_imageset_include_platform`) — that's one-time content, not per-batch.
 `oc_mirror_additional_images` get their own final pass, after the operator batches, so
@@ -409,6 +420,16 @@ Lower `oc_mirror_operator_batch_size` further if disk is still tight even at the
 default; raise it to reduce the number of separate `oc-mirror` invocations once disk
 headroom isn't a concern (fewer, larger invocations trade disk headroom for a
 simpler/faster run — there's no "unbatched" option, minimum is 1).
+
+## Recovering an archive that was replaced by a rerun
+
+Symptom: `mirror_000001.tar` is far smaller than the cache (e.g. 57 GB against a
+392 GB cache) after a run that took the opt-in self-heal retry, or after earlier
+versions of this role ran several passes. The cache is intact; only the archive is
+short. To rebuild it, move the short tar away, delete
+`<oc_mirror_workspace>/archive/working-dir/.history`, and run the role again: with a
+warm cache and no history, oc-mirror archives everything again (verified on a small
+image set; expect cache + full archive on disk, e.g. ~800 GB for `rhods-operator`).
 
 ## Disk sizing
 

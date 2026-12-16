@@ -58,6 +58,14 @@ oc_mirror_operator_batch_size: 5
 # oc_mirror_workspace) so each needs only its own share of disk.
 oc_mirror_cache_dir: "{{ oc_mirror_workspace }}/cache"
 
+# Finished archive tars are parked here between passes (oc-mirror replaces the tars in
+# the archive dir on every run); keep it on the same filesystem as the archive.
+oc_mirror_archive_parts_dir: "{{ oc_mirror_workspace }}/archive-parts"
+
+# Re-run oc-mirror in place when the gap scan finds missing blobs. Off by default:
+# the cache handoff already carries gap repos' blobs without touching the archive.
+oc_mirror_self_heal_retry: false
+
 # Fail before each pass if the archive or cache volume has less than this many GiB
 # free (0 = only report free space). See README "Disk sizing".
 oc_mirror_min_free_gb: 0

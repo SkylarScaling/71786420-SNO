@@ -1,0 +1,17 @@
+---
+# oc-mirror deletes every mirror_*.tar in the archive dir at the start of each run
+# and writes only newly archived content. Move finished tars aside, renumbered in
+# order, so later runs can't replace them; _restore_archive_tars.yml puts them back.
+- name: Move finished oc-mirror archive tars aside
+  shell: |
+    set -e
+    parts="{{ oc_mirror_archive_parts_dir }}"
+    mkdir -p "$parts"
+    n=$(ls "$parts"/mirror_*.tar 2>/dev/null | wc -l)
+    for f in $(ls "{{ oc_mirror_workspace }}"/archive/mirror_*.tar 2>/dev/null | sort); do
+      n=$((n + 1))
+      mv "$f" "$parts/$(printf 'mirror_%06d.tar' "$n")"
+    done
+  args:
+    executable: /bin/bash
+  changed_when: true

@@ -202,6 +202,9 @@
   vars:
     _batch_label: "{{ 'additional images' if _pass.additional else 'operator batch ' ~ (_pass_index + 1) }} (pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }})"
 
+- name: Put every pass's archive tar back into the archive directory
+  include_tasks: _restore_archive_tars.yml
+
 # oc-mirror v2's exported archive can leave blob content out for a repo while still
 # writing its tag/revision pointer files — deploy_mirror_registry then fails with
 # "manifest unknown". Confirmed live, broadly, across many operator repos — see this
@@ -221,13 +224,18 @@
     msg: >-
       Archive gap scan found {{ (_archive_gap_scan_1.stdout | from_json).gap_repos | length }}
       repo(s) with missing blobs: {{ (_archive_gap_scan_1.stdout | from_json).gap_repos | join(', ') }}.
-      Re-running oc-mirror once against the existing cache to self-heal (known
-      oc-mirror --v2 defect — see this role's README).
+      {{ 'Re-running oc-mirror once to self-heal.' if oc_mirror_self_heal_retry | bool
+         else 'Their blobs are carried to the bastion via the cache handoff below.' }}
   when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
-# Rare best-effort self-heal path, so a plain synchronous async/poll wait here (not
-# the full progress-reporting dance above) is an acceptable trade-off. Same
-# retry/timeout flags as the primary run.
+# Opt-in (oc_mirror_self_heal_retry). The run replaces the archive tars, so they're
+# set aside first and the retry's own tar is kept as the last part.
+- name: Preserve the archive tars before the self-heal retry
+  include_tasks: _stash_archive_tars.yml
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+
 - name: Re-run oc-mirror once in place to self-heal archive gaps
   command: >
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
@@ -239,8 +247,20 @@
     chdir: "{{ oc_mirror_workspace }}"
   async: "{{ oc_mirror_job_timeout }}"
   poll: "{{ oc_mirror_poll_interval }}"
-  when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
   changed_when: true
+
+- name: Restore the archive tars after the self-heal retry
+  block:
+    - name: Preserve the retry's own archive tar
+      include_tasks: _stash_archive_tars.yml
+    - name: Put every archive tar back
+      include_tasks: _restore_archive_tars.yml
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
 - name: Re-scan the archive after the self-heal retry
   vars:
@@ -249,7 +269,9 @@
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
   register: _archive_gap_scan_2
   changed_when: false
-  when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
 - name: Determine the final set of repos needing the cache handoff
   set_fact:

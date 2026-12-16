@@ -32,7 +32,7 @@ default set there would silently win over the real inventory override.
 | `app_content_scripts`, `harbor_url`/`_username`/`_password` | `stage_app_content` | customer's scripts in `staging/scripts/app-content/` that pull app images/manifests/charts from Harbor into the bundle |
 | `app_image_push_scripts`, `quay_push_username`/`_password` | bastion's `push_app_images_to_quay` | customer's scripts in `bastion/scripts/app-images/` that push the staged images into Quay |
 | `oc_mirror_operator_packages` | `stage_mirror_content` | list of package names, or `{name, channel}` dicts to pin a non-default channel |
-| `oc_mirror_cache_dir`, `oc_mirror_min_free_gb`, `oc_mirror_additional_images_exclude_regex` | `stage_mirror_content` | cache volume, minimum free GiB check per pass, and a regex to skip additional images — see that role's README "Disk sizing" |
+| `oc_mirror_cache_dir`, `oc_mirror_min_free_gb`, `oc_mirror_additional_images_exclude_regex`, `oc_mirror_self_heal_retry` | `stage_mirror_content` | cache volume, minimum free GiB check per pass, and a regex to skip additional images, and an opt-in in-place gap retry — see that role's README "Disk sizing" |
 | `bastion_transfer_method`, `bastion_transfer_host`/`_user`/`_ssh_key`/`_dest_dir` | `package_bastion_bundle` | `media` (default, physical transfer) or `rsync` (opt-in network push) |
 | `bmc_address`, `bmc_username`, `bmc_password`, `iso_http_url` | bastion's `baremetal_boot_node_via_bmc`/`configure_bastion_services` | fails fast if unset; see that role's README |
 | `rendezvous_ip`, `sno_mac_address`, `dns_server`, `default_gateway`, `ntp_server` | bastion's `roles/baremetal/*` | set once per deployment |
