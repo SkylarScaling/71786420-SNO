@@ -1,21 +1,10 @@
 ---
-# Mirrors one pass (an operator batch, or the additional images) to disk — looped from
-# main.yaml. Not meant to run standalone: relies on _pass/_batch_label. See README
-# "Batched mirroring".
+# Runs one pass (an operator batch, or the additional images) — included by
+# _mirror_pass.yml once its config is rendered and it's known not to be done yet. Not
+# meant to run standalone. See README "Batched mirroring".
 
 - name: "Check free disk space for {{ _batch_label }}"
   include_tasks: _check_free_space.yml
-
-- name: "Render the oc-mirror ImageSetConfiguration for {{ _batch_label }}"
-  template:
-    src: imageset-config.yaml.j2
-    dest: "{{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml"
-    mode: '0600'
-  vars:
-    _imageset_packages: "{{ _pass.packages }}"
-    _imageset_include_platform: "{{ _pass.platform }}"
-    _imageset_include_operators: "{{ _pass.operators }}"
-    _imageset_include_additional: "{{ _pass.additional }}"
 
 - name: "Mirror {{ _batch_label }} to disk (requires internet access + the real pull secret)"
   command: >
@@ -104,3 +93,18 @@
 # oc-mirror replaces mirror_*.tar on its next run — keep this pass's tar.
 - name: "Preserve {{ _batch_label }}'s archive tar"
   include_tasks: _stash_archive_tars.yml
+
+- name: "COMPLETED {{ _batch_label }}"
+  debug:
+    msg: >-
+      {{ _batch_label }} finished; archive saved as
+      {{ _stash_result.stdout_lines | join(', ') | default('(no new content — oc-mirror had already archived everything in this pass)', true) }}.
+      Recorded as completed, so a rerun after a later failure will skip it.
+
+# Record it so a rerun after a failure skips this pass (cleared by main.yaml at the end).
+- name: "Record {{ _batch_label }} as completed"
+  lineinfile:
+    path: "{{ oc_mirror_archive_parts_dir }}/.completed-passes"
+    line: "{{ _pass_checksum }}"
+    create: true
+    mode: '0600'

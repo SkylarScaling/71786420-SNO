@@ -42,7 +42,7 @@ distributed training and GPUs need extra operators/storage and are out of scope 
       `additionalImages`; archives need about the same again. The mirroring step now
       runs the additional images as their own pass, can put the cache on a separate
       volume (`oc_mirror_cache_dir`), and fails early below `oc_mirror_min_free_gb`
-      (set it, e.g. to the expected total). See `stage_mirror_content`'s README
+      (set it to the total the run needs; it's checked once, before the first pass). See `stage_mirror_content`'s README
       "Disk sizing". Skipping CUDA/ROCm images (step 2) cuts the size substantially.
       The bastion registry needs space for the full content (~660 GB, less without
       GPU images).
@@ -83,7 +83,7 @@ In `staging/inventory/inventory.yaml` (`vars:`), add:
 
     # No GPUs: skip the CUDA/ROCm images (48 -> 21) instead of editing the list
     oc_mirror_additional_images_exclude_regex: "cuda|rocm"
-    # Optional guard, e.g. fail a pass below 900 GiB free
+    # Optional guard: total free GiB the run needs, checked once before the first pass
     oc_mirror_min_free_gb: 900
 ```
 

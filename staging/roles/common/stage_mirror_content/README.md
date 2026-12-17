@@ -435,6 +435,71 @@ enabled component fails with `ImagePullBackOff`. Check the effect before a long 
 `oc-mirror --v2 --dry-run` writes the image list to `working-dir/dry-run/mapping.txt`.
 See `docs/openshift-ai-test-runbook.md` for an OpenShift AI example.
 
+## Incremental bundles
+
+oc-mirror archives only content its history (`archive/working-dir/.history`) hasn't
+recorded, so after the first bundle each bundle carries only what's new. The bastion
+keeps earlier bundles' content in its registry and in `deploy_mirror_registry`'s
+persistent cache, so that's enough — **as long as every bundle is transferred and
+applied, in order**.
+
+After packaging, `record_bundled_history.yml` copies the history as of that bundle to
+`oc_mirror_bundled_history_file`. The next run treats those blobs as already on the
+bastion: the archive-gap scan doesn't flag repos whose missing blobs an earlier bundle
+carried, and the cache handoff (rebuilt from scratch each run) skips them. Before this,
+every refresh flagged all previously mirrored repos and re-shipped their blobs in the
+handoff. A run that was never packaged doesn't count — its content is carried again.
+Verified with oc-mirror 4.22.17 on two small images (scan and handoff, plus an
+incremental disk-to-mirror against a persistent bastion cache).
+
+If a bundle was lost, or the bastion's registry/cache was rebuilt, set
+`oc_mirror_force_restart: true` once: it discards the history and the record, so the
+next bundle carries everything.
+
+## Clearing the cache
+
+`oc_mirror_cleanup_cache_after_bundle: true` (default `false`) deletes the cache and
+the cache handoff at the end of `stage-and-package.yaml`, after checking that the
+bundle and its `.sha256` exist. Nothing downstream needs them: the bundle holds its own
+copy, and the bastion uses its own cache. The history is kept, so the next bundle is
+still incremental, but its first run re-downloads all content (several hours for a
+large set such as `rhods-operator`). The archive tars under `archive/` are also in the
+bundle and can be deleted by hand once the transfer is confirmed — that frees about as
+much again without a cold start.
+
+## Reading the run log
+
+Each run prints its state so reruns are easy to follow:
+
+- `FRESH run` or `RESUMING an interrupted run`, and whether the bundle is incremental.
+- `RESUMED: skipping <pass>` for passes an earlier run finished; `COMPLETED <pass>`
+  with the saved tar name and size for each pass that ran.
+- `COMPLETED all mirror passes`, then the archive-gap scan and cache handoff results
+  (repos checked, gaps, blobs linked/skipped).
+- `COMPLETED stage_mirror_content`, then `COMPLETED bundle record` after packaging and
+  `COMPLETED cache cleanup` when enabled.
+
+## Resuming a run
+
+Each finished pass is recorded in `archive-parts/.completed-passes`, keyed by a checksum
+of the pass's rendered ImageSetConfiguration. If a run fails, rerunning skips the
+recorded passes, keeps their saved tars and carries on; a pass whose config changed
+runs again. The record (and the earlier-bundle baseline taken at the start of the run) is cleared
+when the run completes, so the next run starts over
+(incrementally, via oc-mirror's history). Rerunning a pass that has no record — for
+example batch 1 after deleting `archive-parts` — is safe but writes an extra small tar,
+because oc-mirror archives only what its history hasn't recorded (e.g. 42 GB, then
+3.1 GB). Set `oc_mirror_force_restart: true` to discard the saved passes,
+`archive/working-dir/.history` and the bundled-history record, so everything is
+archived again from the cache.
+
+## `cluster-resources` is empty after mirror-to-disk
+
+Expected: oc-mirror creates the IDMS/ITMS/CatalogSource manifests in
+`working-dir/cluster-resources/` during disk-to-mirror, which runs on the bastion
+(`deploy_mirror_registry`) with the full, unbatched config — one set covering every
+operator, whatever the batching.
+
 ## Recovering an archive that was replaced by a rerun
 
 Symptom: `mirror_000001.tar` is far smaller than the cache (e.g. 57 GB against a
@@ -457,13 +522,16 @@ copy of the archive.
 |---|---|---|
 | `staging_root_dir` | `/opt/staging` | Move the whole workspace to a larger volume |
 | `oc_mirror_cache_dir` | `<workspace>/cache` | Put the cache on a separate volume from the archive, so each needs only its own share |
-| `oc_mirror_min_free_gb` | `0` | Fail at the start of each pass if the archive or cache volume has less free (0 = only log free space) |
+| `oc_mirror_min_free_gb` | `0` | Total free GiB the run needs; checked once, before the first pass that runs (0 = only log free space). Later passes just log free space, since it shrinks as passes finish |
 | `oc_mirror_additional_images_exclude_regex` | `""` | Skip additional images matching the regex, e.g. `cuda\|rocm` when there are no GPUs |
 
 Every pass logs free space on both volumes, so a shortfall shows up before a
-multi-hour pass rather than at tar creation. Unverified against a live run: the new
-`oc_mirror_cache_dir` split and the separate additional-images pass (rendered and
-syntax-checked only).
+multi-hour pass rather than at tar creation.
+
+**Don't clear the cache between passes.** The archive-gap scan and the cache handoff
+read the whole cache after the last pass, and oc-mirror re-downloads anything already
+mirrored if the cache is gone (tested). See "Clearing the cache" for clearing it after
+the bundle is packaged.
 
 ## `oc_mirror_job_timeout`: a hard kill ceiling, shared by every batch and the self-heal retry
 

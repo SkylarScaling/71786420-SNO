@@ -229,10 +229,14 @@ the whole batch's combined size at once, while the same content mirrored a few
 operators at a time stays within the same disk limit. Additional images are mirrored
 in their own final pass, the cache can live on a separate volume
 (`oc_mirror_cache_dir`), and `oc_mirror_min_free_gb` fails a pass early on low disk.
-Each pass's archive tar is set aside and restored after the last pass, because
+Each pass's archive tar is set aside and restored after the last pass (finished passes are recorded so a failed run resumes), because
 oc-mirror replaces the tars on every run. Batching is per operator package and cache plus archive both stay on disk, so size
-staging at roughly twice the content. See `stage_mirror_content`'s README "Batched
-mirroring" and "Disk sizing".
+staging at roughly twice the content. After the first bundle each bundle is
+incremental (only content not in an earlier packaged bundle), so bundles must be
+applied in order; `oc_mirror_force_restart` produces a full one, and
+`oc_mirror_cleanup_cache_after_bundle` (opt-in) frees the cache after packaging. See
+`stage_mirror_content`'s README "Batched mirroring", "Disk sizing" and "Incremental
+bundles".
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the

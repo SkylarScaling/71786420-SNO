@@ -66,9 +66,21 @@ oc_mirror_archive_parts_dir: "{{ oc_mirror_workspace }}/archive-parts"
 # the cache handoff already carries gap repos' blobs without touching the archive.
 oc_mirror_self_heal_retry: false
 
-# Fail before each pass if the archive or cache volume has less than this many GiB
-# free (0 = only report free space). See README "Disk sizing".
+# Fail before the first pass if the archive or cache volume has less than this many GiB
+# free — the total the run needs (0 = only report free space). See README "Disk sizing".
 oc_mirror_min_free_gb: 0
+
+# oc-mirror history as of the last packaged bundle — what the bastion already has.
+# Written after packaging; read at the start of the next run. See README "Incremental bundles".
+oc_mirror_bundled_history_file: "{{ oc_mirror_workspace }}/bundled-history"
+
+# Delete the oc-mirror cache (and cache handoff) after the bundle is packaged, to free
+# disk. The next run starts cold. See README "Clearing the cache".
+oc_mirror_cleanup_cache_after_bundle: false
+
+# Discard saved passes and oc-mirror's history so every pass runs again from the cache.
+# See README "Resuming a run".
+oc_mirror_force_restart: false
 
 # mirror-registry is served via developers.redhat.com/content-gateway (the old URL 404s,
 # "latest" needs a cookie). mirror_registry_version is pinned in inventory.yaml.

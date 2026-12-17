@@ -1,0 +1,44 @@
+---
+# Opt-in (oc_mirror_cleanup_cache_after_bundle): frees the oc-mirror cache once the
+# bundle and its checksum exist. Keeps archive/working-dir/.history, so the next run is
+# still incremental — but it starts cold and re-downloads everything. See README
+# "Clearing the cache".
+- name: Check the packaged bundle and its checksum exist
+  stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}"
+    - "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}.sha256"
+  register: _bundle_files
+
+- name: Refuse to clear the cache without a packaged bundle
+  fail:
+    msg: >-
+      Not clearing the cache: {{ item.item }} is missing or empty. Package the bundle
+      first (stage-and-package.yaml), or leave oc_mirror_cleanup_cache_after_bundle off.
+  loop: "{{ _bundle_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists or item.stat.size == 0
+
+- name: Measure the cache and cache handoff
+  shell: "du -sch {{ oc_mirror_cache_dir }} {{ release_cache_handoff_dir }} 2>/dev/null | tail -n 1 | cut -f1"
+  register: _cache_size
+  changed_when: false
+
+- name: Clear the oc-mirror cache and cache handoff
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ oc_mirror_cache_dir }}"
+    - "{{ release_cache_handoff_dir }}"
+
+- name: "COMPLETED cache cleanup"
+  debug:
+    msg: >-
+      Freed {{ _cache_size.stdout }} (oc-mirror cache and cache handoff). oc-mirror's
+      history is kept, so the next bundle is still incremental, but its first run
+      re-downloads all content (expect a multi-hour mirror). The archive tars under
+      {{ oc_mirror_workspace }}/archive are in the bundle and can also be deleted once
+      the transfer is confirmed.

@@ -45,6 +45,10 @@ the bastion, then trigger the actual upgrade.
    Pushes the new release content into the bastion's mirror registry and refreshes
    `openshift_version` on the bastion itself.
 
+   Refresh bundles are incremental — they carry only content no earlier packaged
+   bundle did — so apply every bundle, in order. If one was skipped or the bastion
+   was rebuilt, re-stage with `-e oc_mirror_force_restart=true` for a full bundle.
+
 ### 1b. Back up before upgrading
 
 ```bash
