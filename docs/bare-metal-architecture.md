@@ -483,9 +483,13 @@ export: physically copy the data from removable media back onto the bastion firs
 **Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
 just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
 writes Velero backups to, including stateful-workload PV data captured via kopia.
-Without this default, OADP's backups would never actually leave the node. Add
-application-created buckets per-environment if those also need
-exporting.
+Without this default, OADP's backups would never actually leave the node. App
+buckets provisioned through an `ObjectBucketClaim` go in `backup_app_obcs` instead,
+not `backup_export_buckets`. OADP backs up the claim object but not the bucket
+contents, so the export is the only copy of that data. Each listed claim's bucket
+is exported under `_obc/<namespace>/<name>`. On restore, `trigger_oadp_restore`
+re-provisions the claim so NooBaa issues a new bucket, account and credentials,
+reloads the exported data, and restarts the namespace's workloads.
 
 **Log/metrics export is explicitly out of scope / not yet built** — don't assume
 `backup_egress_mode` covers Loki data.

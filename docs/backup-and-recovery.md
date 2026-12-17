@@ -190,6 +190,56 @@ for ns in <cnpg-namespace-1> <cnpg-namespace-2>; do
 done
 ```
 
+## 7. Restoring namespaces with OBC buckets
+
+An app that gets its S3 bucket from a NooBaa `ObjectBucketClaim` (OBC) needs extra
+handling. OADP backs up the OBC object and the Secret/ConfigMap holding the bucket's
+credentials, but **not the bucket's contents, and not the NooBaa bucket or account
+behind it**. After a restore, the OBC points at a binding that no longer exists, so
+it stays `Pending`. The restored Secret holds the old keys, so the app fails with an
+invalid-access-key error. Creating the bucket by hand doesn't fix it: the OBC binds
+to it, but the bucket belongs to a different NooBaa account, so the OBC's keys still
+can't use it.
+
+The bucket's contents can only come from the export (§3), so list each app OBC once
+in `staging/inventory/inventory.yaml`:
+
+```yaml
+backup_app_obcs:
+  - {namespace: <app-namespace>, name: <obc-name>}
+```
+
+- **Export** (`export-backup.yaml`): each OBC's bucket is exported to
+  `/opt/backup-export/_obc/<namespace>/<obc-name>`, found through the OBC's
+  ConfigMap, so a generated bucket name doesn't matter. Don't also list these
+  buckets in `backup_export_buckets`. Buckets listed there are re-created on import
+  (§5) as admin-owned buckets, which an OBC can't use.
+- **Restore** (`trigger-restore.yaml`): after Velero finishes, each listed OBC that
+  isn't `Bound` is deleted along with its stale Secret, ConfigMap and ObjectBucket.
+  It's then re-created with the same storage class and bucket settings, so NooBaa
+  issues a new bucket, account and keys. The role waits for `Bound` and reloads the
+  exported data into the new bucket. Last, it restarts the namespace's Deployments
+  and StatefulSets so they pick up the new credentials.
+
+```bash
+ansible-playbook trigger-restore.yaml -e trigger_oadp_restore_backup_name=<backup-name>
+```
+
+Before it changes anything, the role stops if:
+- an OBC's exported data is missing from the bastion. Set
+  `trigger_oadp_restore_obc_require_data: false` to accept an empty bucket instead.
+- a bucket with the OBC's name already exists in NooBaa, e.g. one created by hand.
+  Set `trigger_oadp_restore_obc_replace_existing_bucket: true` to delete it and
+  reload it from the export.
+
+OBCs that are already `Bound` are never touched. In a rehearsal with
+`trigger_oadp_restore_namespace_mapping`, the re-created OBC gets a generated bucket
+name, so it can't collide with the live namespace's bucket. In a restore into the
+original namespace, it keeps its original bucket name. See
+[`roles/ocp/trigger_oadp_restore`](../bastion/roles/ocp/trigger_oadp_restore/README.md)'s
+"ObjectBucketClaim post-restore fixups" for the details and what is still
+unverified.
+
 ## Known limitations
 
 - No automated post-restore application health check — only Velero's reported phase

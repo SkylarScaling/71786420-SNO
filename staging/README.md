@@ -41,6 +41,7 @@ default set there would silently win over the real inventory override.
 | `metallb_address_pool` | bastion's `configure_metallb` | customer-provided range; non-HTTP TCP middleware only, not app HTTP ingress |
 | `alert_smtp_host`, `alert_email_to` | bastion's `configure_alerting` | assumes direct network reachability to the customer's SMTP server |
 | `backup_s3_bucket` | bastion's `configure_oadp_backup` | bucket name on the in-cluster NooBaa — the only backend this role supports |
+| `backup_app_obcs` | bastion's `export_backup_from_noobaa`, `trigger_oadp_restore` | app `ObjectBucketClaim`s (`[{namespace, name}]`) whose bucket data is exported and reloaded after restore — see `docs/backup-and-recovery.md` §7 |
 | `backup_egress_mode` | bastion's `configure_mcg_backup_export`/`export-backup.yaml` | `network` \| `media` \| `both` — how app S3 data replicates out of a disconnected environment |
 | `backup_external_s3_endpoint/bucket/access_key/secret_key` | bastion's `export-backup.yaml`, staging's `push_backup_to_external_target` | real external S3 target |
 | `log_forward_endpoint` | bastion's `configure_log_forwarding` | external SIEM endpoint — placeholder, not production-ready (see that role's README) |

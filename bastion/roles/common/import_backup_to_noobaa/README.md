@@ -36,6 +36,16 @@ exported) — this only works unmodified if the re-provisioned cluster's
 long as `cluster_name` is unchanged across the re-provision. Override
 `backup_restore_buckets` if restoring into a differently-named bucket.
 
+## App ObjectBucketClaim buckets aren't imported here
+
+Buckets this role uploads are created by the NooBaa admin account. An app
+`ObjectBucketClaim` that later binds to one of them by name can't access it with its
+own credentials, which shows up as an invalid-access-key error in the app. So app
+OBC buckets are left out of this role. List them in `backup_app_obcs` instead, and
+`trigger_oadp_restore` reloads their data after it re-provisions each claim. If
+`backup_restore_buckets` contains anything other than `backup_s3_bucket`, this role
+prints a warning. See `docs/backup-and-recovery.md` §7.
+
 ## Out of scope: CNPG-managed Postgres data
 
 This only restores NooBaa bucket data OADP/Velero itself wrote (and any other

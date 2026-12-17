@@ -1,11 +1,14 @@
 ---
 # Buckets to export. Defaults to just the OADP/Velero backup bucket (configure_oadp_backup's
 # backup_s3_bucket) — without it, OADP's own backups (including the stateful-workload
-# PV data it captures via kopia) would never actually leave the node. Add
-# application-created buckets per-environment (inventory vars block) if those also
-# need exporting.
+# PV data it captures via kopia) would never actually leave the node. Don't add
+# application OBC buckets here — list them in backup_app_obcs instead (see README).
 backup_export_buckets:
   - "{{ backup_s3_bucket }}"
+
+# App ObjectBucketClaims to export, as [{namespace, name}]. Each is exported to
+# <workspace>/_obc/<namespace>/<name>, independent of its generated bucket name.
+backup_app_obcs: []
 
 backup_export_workspace: /opt/backup-export
 
