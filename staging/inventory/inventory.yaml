@@ -3,12 +3,11 @@
 # here only. package_bastion_bundle flattens this vars: block into the bundle;
 # unpack_bastion_bundle writes it verbatim to bastion/group_vars/all.yaml.
 #
-# CAUTION: *_dir paths (oc_mirror_workspace, mirror_installers_dir,
-# mirror_archive_dir, bastion_bundle_export_dir, bastion_bundle_dir,
-# mirror_registry_install_dir, oc_mirror_cache_dir, etc.) are shared values
-# evaluated independently on two separate physical machines with no per-host
-# override — mount your large storage volume at the same path on both before
-# overriding any of these.
+# CAUTION: bastion-side *_dir paths (mirror_archive_dir, bastion_bundle_dir,
+# mirror_registry_install_dir, oc_mirror_cache_dir, etc.) are shared values evaluated
+# independently on the bastion — mount your large storage volume there before
+# overriding any of these. Staging-side paths all live under staging_root_dir below
+# and are never shipped to the bastion.
 all:
   vars:
     # --- Identity ---
@@ -21,6 +20,30 @@ all:
     # Prints resolved values of key vars at several points in both staging's and the
     # bastion's automation, to confirm what's actually in effect vs. what's expected.
     debug_vars: false
+
+    # --- Staging directory layout (staging host only, never shipped to the bastion) ---
+    # One root for everything staging produces: oc-mirror-workspace/, installers/,
+    # app-content/ (+ app-content.tar) and export/ — export/ holds the bundle tar.gz(s)
+    # and checksums that get carried to the bastion. Keeping them on one filesystem also
+    # lets package_bastion_bundle hardlink instead of copying tens of GB. Needs room for
+    # the full mirror: size it for oc_mirror_operator_packages plus app images.
+    staging_root_dir: /opt/staging
+
+    # --- Application content from Harbor (staging/roles/common/stage_app_content) ---
+    # The customer's own python scripts live in staging/scripts/app-content/. List the
+    # ones to run, in order: [{ path: pull-images.py, args: ["--tag", "v1"] }, ...].
+    # Empty = skip. See staging/scripts/app-content/README.md for the contract.
+    app_content_scripts: []
+    harbor_url: "harbor.example.com"       # TODO: customer's Harbor registry
+    harbor_username: ""                    # TODO: move to ansible-vault before committing a real value
+    harbor_password: ""                    # TODO: move to ansible-vault before committing a real value
+
+    # --- Pushing application images into the on-cluster Quay (bastion/roles/ocp/push_app_images_to_quay) ---
+    # Customer scripts live in bastion/scripts/app-images/ (shipped in the bundle with
+    # the bastion/ tree). Same list shape as app_content_scripts.
+    app_image_push_scripts: []
+    quay_push_username: ""                 # TODO: Quay user/robot allowed to push — move to ansible-vault before committing a real value
+    quay_push_password: ""                 # TODO
 
     # --- Credentials / keys ---
     ssh_key: "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
@@ -121,16 +144,32 @@ all:
     # Subscription on the bastion — see stage_mirror_content's and each
     # roles/ocp/configure_*'s README for how this is consumed). Update here only. ---
     operator_catalog:
-      lvms:          { channel: stable-4.22 }                    # configure_lvms
+      lvms:          { channel: stable-4.22, upgrade_path: [] }  # configure_lvms
       oadp:          { channel: stable }                         # configure_oadp_backup
-      logging:       { channel: stable-6.7 }                     # configure_log_forwarding (cluster-logging)
-      odf:           { channel: stable-4.22 }                    # configure_mcg (odf-operator + sub-packages below)
+      logging:       { channel: stable-6.7, upgrade_path: [] }   # configure_log_forwarding (cluster-logging); loki follows this path
+      odf:           { channel: stable-4.22, upgrade_path: [] }  # configure_mcg (odf-operator + sub-packages below)
       loki:          { channel: stable-6.7 }                     # configure_lokistack
       grafana:       { channel: v5, catalog: community }         # configure_grafana
       opentelemetry: { channel: stable }                         # configure_opentelemetry (otel collector)
       tempo:         { channel: stable }                         # configure_opentelemetry (tempo)
       metallb:       { channel: stable }                         # configure_metallb
-      quay:          { channel: stable-3.13 }                    # configure_onprem_quay
+      # upgrade_path: intermediate channels to step through when an upgrade crosses
+      # more than the operator supports in one go — Quay, ODF and LVMS: one minor at a
+      # time (3.13 -> 3.15: [stable-3.14]); Logging/Loki: at most N+2 per step, and both
+      # follow logging's path and must share a channel. Each is mirrored and applied in order.
+      quay:          { channel: stable-3.13, upgrade_path: [] }  # configure_onprem_quay
+      # App-team-only operators mirrored for OLM install, not consumed by any
+      # roles/ocp/configure_* role (see stage_mirror_content's README/defaults).
+      # local-storage-operator genuinely version-pins like the entries above
+      # (confirmed via Red Hat docs); the other four only ever publish a bare
+      # `stable`/`v1` channel — no version-specific alternative exists to pin
+      # instead, confirmed 2026-12-15 (see stage_mirror_content's README).
+      local-storage:                { channel: stable-4.22 }
+      cluster-observability:        { channel: stable }
+      custom-metrics-autoscaler:    { channel: stable }
+      kubernetes-nmstate:           { channel: stable }
+      cincinnati:                   { channel: v1 }
+      nginx-gateway-fabric:         { channel: stable, catalog: certified }
 
     # odf-operator's own fixed sub-package list — see configure_mcg's README ("Why
     # odf-operator needs so many sub-packages mirrored"). All pinned to

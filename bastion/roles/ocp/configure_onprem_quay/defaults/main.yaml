@@ -2,6 +2,9 @@
 # Single source is staging/inventory/inventory.yaml's operator_catalog.quay.channel
 # (shared with stage_mirror_content's mirrored pin).
 quay_channel: "{{ operator_catalog.quay.channel }}"
+# Intermediate channels to step through, in order, before quay_channel (Quay only
+# supports upgrading one minor at a time). Also mirrored by stage_mirror_content.
+quay_upgrade_path: "{{ operator_catalog.quay.upgrade_path | default([]) }}"
 
 # quay-enterprise is this customer's own standing namespace convention for Quay,
 # confirmed by them — deliberately not the generic openshift-quay default. Still
@@ -15,6 +18,14 @@ quay_storage_size: 200Gi
 # re-run) if that changes; horizontalpodautoscaler stays unmanaged either way (no
 # autoscaling), so this is the only replica control.
 quay_replicas: 1
+
+# Registry-wide retention for application images (Quay auto-pruning), applied to every
+# organization/user namespace. Recommended default: keep the newest 3 tags per
+# repository (updates are infrequent, so this is still several releases of history). Set quay_auto_prune_enabled: false for no automatic pruning. See README
+# "Image retention".
+quay_auto_prune_enabled: true
+quay_auto_prune_method: number_of_tags   # number_of_tags | creation_date
+quay_auto_prune_value: 3                 # tag count, or a span like "90d" for creation_date
 
 # OCP Console application-menu dropdown entry — same section name used by
 # configure_grafana's own ConsoleLink (role defaults aren't shared, so duplicated

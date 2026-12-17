@@ -1,0 +1,18 @@
+---
+# Customer-supplied scripts to run, in order: [{ path: <file under the scripts dir>, args: [..] }].
+# Set in staging/inventory/inventory.yaml. Empty = nothing to do.
+app_image_push_scripts: []
+
+# bastion/scripts/app-images/ — shipped in the bundle with the rest of bastion/.
+app_image_push_scripts_dir: "{{ playbook_dir }}/../scripts/app-images"
+
+# Same default unpack_bastion_bundle extracts the bundled application content into.
+app_content_dir: /opt/app-content
+
+# Same namespace configure_onprem_quay deploys into.
+quay_namespace: quay-enterprise
+quay_push_username: ""
+quay_push_password: ""
+
+bin_dir: "~/.local/bin"
+app_image_push_script_timeout: 14400

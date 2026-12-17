@@ -6,7 +6,7 @@
 
 # Produces an oc-mirror archive ("mirror to disk") on the internet-connected staging
 # host; no registry runs here.
-oc_mirror_workspace: /opt/oc-mirror-workspace
+oc_mirror_workspace: "{{ staging_root_dir | default('/opt/staging') }}/oc-mirror-workspace"
 
 # Minimal oc-mirror cache subset deploy_mirror_registry needs on the bastion to
 # resolve release-component images during its "disk to mirror" step. Same default
@@ -22,19 +22,15 @@ release_cache_repo_names:
   - release-images
 
 bin_dir: "~/.local/bin"
-# mirror.openshift.com's current structure is
-# pub/openshift-v<major>/<arch>/clients/ocp/<version>/ — x86_64 only, matching this
-# repo's hardware/AWS instance type scope everywhere else. The openshift-v<major>
-# segment is derived from openshift_version, not hardcoded to v4: the customer's
-# initial production deployment is expected to target OCP 5.0, and this needs to
-# resolve to openshift-v5 then without an edit here.
+# x86_64 only. The openshift-v<major> segment is derived from openshift_version so a
+# move to OCP 5 needs no edit here.
 ocp_mirror_url: "https://mirror.openshift.com/pub/openshift-v{{ openshift_version.split('.')[0] }}/x86_64/clients/ocp/{{ openshift_version }}"
 
 # oc-mirror/mirror-registry tarballs land here so package_bastion_bundle can carry
 # them to the bastion — it has no internet route to fetch them itself. Same default
 # path duplicated in package_bastion_bundle/unpack_bastion_bundle/
 # deploy_mirror_registry (role defaults aren't shared).
-mirror_installers_dir: /opt/mirror-installers
+mirror_installers_dir: "{{ staging_root_dir | default('/opt/staging') }}/installers"
 
 # Hard kill timeout for the async "mirror to disk" job. Raised from 14400 (4h) after
 # a real customer run needed to double it — likely because the self-heal retry below
@@ -53,11 +49,29 @@ oc_mirror_image_timeout: 30m
 # recursion depth on a real multi-hour run. See tasks/main.yaml.
 oc_mirror_poll_interval: 60
 
-# Red Hat moved mirror-registry behind developers.redhat.com/content-gateway with an
-# architecture-qualified filename; the old mirror.openshift.com URL 404s and the
-# gateway's "latest" alias 400s without a cookie. mirror_registry_version is pinned in
-# staging/inventory/inventory.yaml (single source, re-verify against
-# https://mirror.openshift.com/pub/cgw/mirror-registry/ periodically).
+# Caps how many operators one oc-mirror invocation mirrors at once, bounding its
+# peak disk use — confirmed live, mirroring many operators in a single pass needs
+# disk headroom proportional to the whole batch. See README "Batched mirroring".
+oc_mirror_operator_batch_size: 5
+
+# oc-mirror's blob cache. Can point at a different volume than the archive (under
+# oc_mirror_workspace) so each needs only its own share of disk.
+oc_mirror_cache_dir: "{{ oc_mirror_workspace }}/cache"
+
+# Finished archive tars are parked here between passes (oc-mirror replaces the tars in
+# the archive dir on every run); keep it on the same filesystem as the archive.
+oc_mirror_archive_parts_dir: "{{ oc_mirror_workspace }}/archive-parts"
+
+# Re-run oc-mirror in place when the gap scan finds missing blobs. Off by default:
+# the cache handoff already carries gap repos' blobs without touching the archive.
+oc_mirror_self_heal_retry: false
+
+# Fail before each pass if the archive or cache volume has less than this many GiB
+# free (0 = only report free space). See README "Disk sizing".
+oc_mirror_min_free_gb: 0
+
+# mirror-registry is served via developers.redhat.com/content-gateway (the old URL 404s,
+# "latest" needs a cookie). mirror_registry_version is pinned in inventory.yaml.
 mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw/mirror-registry/{{ mirror_registry_version }}/mirror-registry-amd64.tar.gz"
 
 # Not used by any role in this repo — staged purely so the application teams have
@@ -65,84 +79,65 @@ mirror_registry_url: "https://developers.redhat.com/content-gateway/file/pub/cgw
 # helm_version is pinned in staging/inventory/inventory.yaml (single source).
 helm_download_url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
 
-# Used by export_backup_from_noobaa/push_backup_to_internal_target on the bastion —
-# confirmed live gap: those roles used to download this directly on the bastion,
-# which has no internet route at all. Moved here so it travels in the bundle like
-# every other tool, same as helm above. Not version-pinned (rclone has no versioned
-# install-time API dependency the way oc/openshift-install do) — same "current"
-# rolling URL this predates the staging/bastion split with.
+# Staged for the bastion's backup-export roles (no internet route there). Unpinned:
+# rclone has no install-time version dependency.
 rclone_download_url: "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
 
 # Bare string = default catalog/channel; dict = { name, channel?, catalog? }
 # (redhat|certified|community|marketplace, default redhat).
 #
-# Channel/catalog values come from staging/inventory/inventory.yaml's
-# operator_catalog/odf_sub_packages — single source shared with each matching
-# roles/ocp/configure_*'s own `*_channel`/`*_catalog_source` default. Update
-# inventory.yaml only; don't reintroduce a literal pin here.
-#
-# imageset-config.yaml.j2 also sets `defaultChannel` alongside `channels` — oc-mirror
-# v2 otherwise validates the catalog's current default channel even when it isn't
-# being mirrored, so a catalog-side default move alone broke mirroring outright.
-# `defaultChannel` only needs to be one of the kept channels, not the catalog's
-# actual default.
-#
-# The 6-entry block below (cluster-observability-operator through
-# nginx-gateway-fabric) is mirrored for the application teams' own use via OLM — none
-# of this repo's own roles install or manage these operators, so there's no
-# corresponding roles/ocp/configure_* consuming them. Default (catalog-default)
-# channel for all but nginx-gateway-fabric, which isn't in redhat-operators.
-#
-# Confirmed live: a `#` comment INSIDE the `>-` block scalar below is not a YAML
-# comment — it's literal text in the rendered string, and Jinja then chokes on it
-# ("unexpected char '#'") once that string is evaluated as a `{{ }}` expression. Any
-# explanation for a specific entry belongs up here, outside the block scalar, not
-# inline within it.
+# Channels/catalogs come from operator_catalog/odf_sub_packages in
+# staging/inventory/inventory.yaml (shared with each configure_* role) — update them
+# there, don't pin a literal here. Every entry must pin an explicit channel: omitting
+# it mirrors the head of EVERY channel the package has published.
+# imageset-config.yaml.j2 also sets `defaultChannel` — oc-mirror v2 validates the
+# catalog's default channel even when it isn't mirrored.
+# The last 6 entries are mirrored for application teams' own OLM use; no configure_*
+# role consumes them. Only local-storage-operator has a version-pinned channel; the
+# rest publish a single bare one.
+# No `#` comments inside the block scalar below — they render into the Jinja expression.
 oc_mirror_operator_packages: >-
   {{
     [
-      { 'name': 'lvms-operator', 'channel': operator_catalog.lvms.channel },
+      { 'name': 'lvms-operator', 'channel': operator_catalog.lvms.channel, 'channels': (operator_catalog.lvms.upgrade_path | default([])) + [operator_catalog.lvms.channel] },
       { 'name': 'redhat-oadp-operator', 'channel': operator_catalog.oadp.channel },
-      { 'name': 'cluster-logging', 'channel': operator_catalog.logging.channel },
+      { 'name': 'cluster-logging', 'channel': operator_catalog.logging.channel, 'channels': (operator_catalog.logging.upgrade_path | default([])) + [operator_catalog.logging.channel] },
     ]
     +
     [
-      { 'name': 'odf-operator', 'channel': operator_catalog.odf.channel },
+      { 'name': 'odf-operator', 'channel': operator_catalog.odf.channel, 'channels': (operator_catalog.odf.upgrade_path | default([])) + [operator_catalog.odf.channel] },
     ]
     +
     (
       odf_sub_packages
       | map('community.general.dict_kv', 'name')
-      | map('combine', { 'channel': operator_catalog.odf.channel })
+      | map('combine', { 'channel': operator_catalog.odf.channel, 'channels': (operator_catalog.odf.upgrade_path | default([])) + [operator_catalog.odf.channel] })
       | list
     )
     +
     [
-      { 'name': 'loki-operator', 'channel': operator_catalog.loki.channel },
+      { 'name': 'loki-operator', 'channel': operator_catalog.loki.channel, 'channels': (operator_catalog.logging.upgrade_path | default([])) + [operator_catalog.loki.channel] },
       { 'name': 'grafana-operator', 'catalog': operator_catalog.grafana.catalog, 'channel': operator_catalog.grafana.channel },
       { 'name': 'opentelemetry-product', 'channel': operator_catalog.opentelemetry.channel },
       { 'name': 'tempo-product', 'channel': operator_catalog.tempo.channel },
       { 'name': 'metallb-operator', 'channel': operator_catalog.metallb.channel },
-      { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel },
+      { 'name': 'quay-operator', 'channel': operator_catalog.quay.channel, 'channels': (operator_catalog.quay.upgrade_path | default([])) + [operator_catalog.quay.channel] },
     ]
     +
     [
-      { 'name': 'cluster-observability-operator' },
-      { 'name': 'openshift-custom-metrics-autoscaler-operator' },
-      { 'name': 'kubernetes-nmstate-operator' },
-      { 'name': 'cincinnati-operator' },
-      { 'name': 'local-storage-operator' },
-      { 'name': 'nginx-gateway-fabric', 'catalog': 'certified', 'channel': 'stable' },
+      { 'name': 'cluster-observability-operator', 'channel': operator_catalog['cluster-observability'].channel },
+      { 'name': 'openshift-custom-metrics-autoscaler-operator', 'channel': operator_catalog['custom-metrics-autoscaler'].channel },
+      { 'name': 'kubernetes-nmstate-operator', 'channel': operator_catalog['kubernetes-nmstate'].channel },
+      { 'name': 'cincinnati-operator', 'channel': operator_catalog.cincinnati.channel },
+      { 'name': 'local-storage-operator', 'channel': operator_catalog['local-storage'].channel },
+      { 'name': 'nginx-gateway-fabric', 'catalog': operator_catalog['nginx-gateway-fabric'].catalog, 'channel': operator_catalog['nginx-gateway-fabric'].channel },
     ]
     +
     oc_mirror_operator_packages_extra
   }}
 
-# Additional operator packages to mirror, on top of the baked-in list above — set in
-# staging/inventory/inventory.yaml's vars block instead of overriding the whole
-# oc_mirror_operator_packages expression just to add one entry. Same shape as the
-# built-in list: a bare string, or a {name, channel} (optionally {catalog}) dict to
-# pin a non-default channel/catalog.
+# Extra operator packages, appended to the list above — set in
+# staging/inventory/inventory.yaml. Same shape: a bare string or {name, channel, catalog?}.
 oc_mirror_operator_packages_extra: []
 
 # Plain (non-operator) images mirrored alongside the operator catalogs above —
@@ -156,3 +151,16 @@ oc_mirror_additional_images:
   # Confirmed live: rhel9/openssh-client doesn't exist in the catalog — support-tools
   # is the real RHEL9 image that ships an ssh client.
   - registry.redhat.io/rhel9/support-tools:latest
+
+# Regex; additional images matching it are skipped (e.g. 'cuda|rocm' without GPUs).
+oc_mirror_additional_images_exclude_regex: ""
+
+# What's actually mirrored (and shipped in the bastion's imageset-config.yaml).
+oc_mirror_additional_images_effective: >-
+  {{ (oc_mirror_additional_images | reject('search', oc_mirror_additional_images_exclude_regex) | list)
+     if oc_mirror_additional_images_exclude_regex else oc_mirror_additional_images }}
+
+# Regexes (matched anywhere in the image reference) for images oc-mirror must skip,
+# including an operator's relatedImages — rendered into blockedImages. See README
+# "Reducing what gets mirrored".
+oc_mirror_blocked_images: []

@@ -1,0 +1,18 @@
+---
+# Customer-supplied scripts to run, in order: [{ path: <file under the scripts dir>, args: [..] }].
+# Set in staging/inventory/inventory.yaml. Empty = skip this role entirely.
+app_content_scripts: []
+
+# Where the customer's scripts live (staging/scripts/app-content/ in this checkout).
+app_content_scripts_dir: "{{ playbook_dir }}/../scripts/app-content"
+
+# Scripts write everything they download here; the role tars it for the bundle.
+app_content_dir: "{{ staging_root_dir | default('/opt/staging') }}/app-content"
+app_content_tar: "{{ app_content_dir }}.tar"
+
+# Hard kill ceiling per script (seconds) — image pulls can run for hours.
+app_content_script_timeout: 28800
+
+harbor_url: ""
+harbor_username: ""
+harbor_password: ""

@@ -26,4 +26,6 @@ sno_upgrade_force: false
 # in the README (e.g. day-1 of a release too new for the public update graph).
 sno_upgrade_target_image: ""
 
-sno_upgrade_prune_images: true
+# Off by default: needs the integrated image registry enabled (Removed on bare metal)
+# and a token-based login — see README "Image pruning".
+sno_upgrade_prune_images: false

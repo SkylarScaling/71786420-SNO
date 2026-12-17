@@ -1,0 +1,12 @@
+---
+# Pushes the application images staged from Harbor into the on-cluster Quay, using the
+# customer's scripts in bastion/scripts/app-images/. See
+# roles/ocp/push_app_images_to_quay/README.md.
+- name: Push application images to Quay
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [push_app_images]
+  tasks:
+    - include_role:
+        name: push_app_images_to_quay

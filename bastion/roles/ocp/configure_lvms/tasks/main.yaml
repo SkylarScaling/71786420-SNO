@@ -1,4 +1,14 @@
 ---
+# LVMS channels track OCP minors and are assumed to upgrade one minor at a time.
+- name: Step the LVM Storage operator through its upgrade channels
+  include_role:
+    name: upgrade_operator_channels
+  vars:
+    uoc_name: lvms-operator
+    uoc_namespace: openshift-storage
+    uoc_target_channel: "{{ lvms_channel }}"
+    uoc_upgrade_path: "{{ operator_catalog.lvms.upgrade_path | default([]) }}"
+
 - name: Install LVM Storage operator (namespace, operator group, subscription)
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

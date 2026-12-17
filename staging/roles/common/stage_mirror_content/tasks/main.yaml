@@ -172,97 +172,38 @@
     mode: '0600'
   no_log: true
 
-# async/poll:0 so this play can report progress while oc-mirror's own stdout stays
-# silent for long stretches — oc_mirror_job_timeout is a generous ceiling, not an
-# expected duration. --retry-times/--retry-delay/--image-timeout: confirmed-live fix
-# for transient pull failures mid-mirror, see defaults/main.yaml.
-- name: Mirror release and operator content to disk (requires internet access + the real pull secret)
-  command: >
-    {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
-    --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
-    --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_workspace }}/cache
-    file://{{ oc_mirror_workspace }}/archive
-  args:
-    chdir: "{{ oc_mirror_workspace }}"
-  async: "{{ oc_mirror_job_timeout }}"
-  poll: 0
-  register: _stage_mirror_job
+# Bounds each invocation's peak disk use — see README "Batched mirroring". Empty
+# oc_mirror_operator_packages ("mirror everything" mode) isn't batched.
+- name: Split operators into fixed-size batches
+  set_fact:
+    _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
 
-# No advance total size to measure against, so progress is reported as bytes written
-# so far, not a percentage. Looped (bounded, fixed count) rather than
-# _poll_oc_mirror_progress.yml recursively include_tasks-ing itself — the old
-# self-recursive version hit Ansible's max recursion depth on a real multi-hour job;
-# looping from here keeps stack depth constant. | list on range() — confirmed live:
-# some Ansible/Jinja combinations reject a bare range object in a loop.
-- name: Poll and report oc-mirror progress until it completes
-  include_tasks: _poll_oc_mirror_progress.yml
-  loop: "{{ range(0, (oc_mirror_job_timeout / oc_mirror_poll_interval) | round(0, 'ceil') | int + 1) | list }}"
+# The platform release rides with the first operator batch; additional images get
+# their own final pass. All passes write into the same cache/archive.
+- name: Build the list of mirror passes
+  set_fact:
+    _oc_mirror_passes: >-
+      {%- set ns = namespace(p=[]) -%}
+      {%- for b in _oc_mirror_operator_batches -%}
+      {%- set _ = ns.p.append({'packages': b, 'operators': true, 'platform': loop.first, 'additional': false}) -%}
+      {%- endfor -%}
+      {%- if oc_mirror_additional_images_effective | length > 0 -%}
+      {%- set _ = ns.p.append({'packages': [], 'operators': false, 'platform': false, 'additional': true}) -%}
+      {%- endif -%}
+      {{ ns.p }}
+
+- name: Mirror each pass to disk (requires internet access + the real pull secret)
+  include_tasks: _mirror_operator_batch.yml
+  loop: "{{ _oc_mirror_passes }}"
   loop_control:
-    loop_var: _poll_iteration
-    label: "poll {{ _poll_iteration }}"
-  when: _stage_mirror_status is not defined or not _stage_mirror_status.finished
+    loop_var: _pass
+    index_var: _pass_index
+    label: "pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }}"
+  vars:
+    _batch_label: "{{ 'additional images' if _pass.additional else 'operator batch ' ~ (_pass_index + 1) }} (pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }})"
 
-# A bare rc/stderr dump left the operator to dig through the logs by hand — confirmed
-# live, a pinned operator channel no longer in the catalog surfaced this way. Grep for
-# likely-relevant lines so the failure message is actionable on its own.
-- name: Collect likely-relevant error lines from oc-mirror's own logs
-  shell: >
-    grep -rihE "error|not found|invalid|failed|unauthorized" {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log 2>/dev/null | tail -n 30
-  register: _stage_mirror_error_lines
-  changed_when: false
-  failed_when: false
-  when: _stage_mirror_status.rc | default(0) != 0
-
-# oc-mirror v2's exit code alone isn't reliable (Red Hat KB 7062641/OCPBUGS-49880) —
-# check mirroring_errors_*.txt instead. Confirmed live: this previously failed the
-# play outright on rc!=0 alone, before the archive-gap scan below ever ran, on a run
-# that had actually succeeded. See this role's README.
-- name: Check for oc-mirror's own generated error-summary file(s)
-  find:
-    paths: "{{ oc_mirror_workspace }}/archive/working-dir"
-    patterns: "mirroring_errors_*.txt"
-    recurse: true
-  register: _stage_mirror_error_files
-  when: _stage_mirror_status.rc | default(0) != 0
-
-- name: Read oc-mirror's own error-summary file(s), if any were written
-  slurp:
-    src: "{{ item.path }}"
-  loop: "{{ _stage_mirror_error_files.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path }}"
-  register: _stage_mirror_error_file_contents
-  when: _stage_mirror_status.rc | default(0) != 0 and _stage_mirror_error_files.matched | default(0) > 0
-
-- name: Warn (don't fail) if oc-mirror exited nonzero but wrote no real error content
-  debug:
-    msg: |-
-      oc-mirror exited nonzero (rc={{ _stage_mirror_status.rc }}) but wrote no
-      mirroring_errors_*.txt content under {{ oc_mirror_workspace }}/archive/working-dir/ —
-      per Red Hat KB 7062641/OCPBUGS-49880, oc-mirror v2's exit code alone isn't a
-      reliable signal. Continuing; the archive-gap scan below is the real check for
-      whether this mirror is actually usable.
-  when:
-    - _stage_mirror_status.rc | default(0) != 0
-    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) == 0
-
-- name: Fail if oc-mirror's own error-summary file reports real failures
-  fail:
-    msg: |-
-      oc-mirror reported real failures (mirroring_errors_*.txt under
-      {{ oc_mirror_workspace }}/archive/working-dir/):
-      {{ (_stage_mirror_error_file_contents.results | map(attribute='content') | map('b64decode') | join('\n---\n')) }}
-      Likely-relevant lines from {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log:
-      {{ _stage_mirror_error_lines.stdout | default('') | trim | default('(none matched)', true) }}
-      A common cause: an operator package/channel pinned in oc_mirror_operator_packages
-      (staging/roles/common/stage_mirror_content/defaults/main.yaml) no longer exists
-      in the current catalog — see that file's comments and this role's README
-      ("Updating a mirrored operator's channel") for the two places a channel bump
-      needs to land together.
-  when:
-    - _stage_mirror_status.rc | default(0) != 0
-    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) > 0
+- name: Put every pass's archive tar back into the archive directory
+  include_tasks: _restore_archive_tars.yml
 
 # oc-mirror v2's exported archive can leave blob content out for a repo while still
 # writing its tag/revision pointer files — deploy_mirror_registry then fails with
@@ -272,7 +213,7 @@
 # before surfacing the failure to the operator.
 - name: Scan the mirrored archive for any repository with missing blobs
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
   register: _archive_gap_scan_1
@@ -283,35 +224,54 @@
     msg: >-
       Archive gap scan found {{ (_archive_gap_scan_1.stdout | from_json).gap_repos | length }}
       repo(s) with missing blobs: {{ (_archive_gap_scan_1.stdout | from_json).gap_repos | join(', ') }}.
-      Re-running oc-mirror once against the existing cache to self-heal (known
-      oc-mirror --v2 defect — see this role's README).
+      {{ 'Re-running oc-mirror once to self-heal.' if oc_mirror_self_heal_retry | bool
+         else 'Their blobs are carried to the bastion via the cache handoff below.' }}
   when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
-# Rare best-effort self-heal path, so a plain synchronous async/poll wait here (not
-# the full progress-reporting dance above) is an acceptable trade-off. Same
-# retry/timeout flags as the primary run.
+# Opt-in (oc_mirror_self_heal_retry). The run replaces the archive tars, so they're
+# set aside first and the retry's own tar is kept as the last part.
+- name: Preserve the archive tars before the self-heal retry
+  include_tasks: _stash_archive_tars.yml
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+
 - name: Re-run oc-mirror once in place to self-heal archive gaps
   command: >
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_workspace }}/cache
+    --cache-dir {{ oc_mirror_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"
   async: "{{ oc_mirror_job_timeout }}"
   poll: "{{ oc_mirror_poll_interval }}"
-  when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
   changed_when: true
+
+- name: Restore the archive tars after the self-heal retry
+  block:
+    - name: Preserve the retry's own archive tar
+      include_tasks: _stash_archive_tars.yml
+    - name: Put every archive tar back
+      include_tasks: _restore_archive_tars.yml
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
 - name: Re-scan the archive after the self-heal retry
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
   register: _archive_gap_scan_2
   changed_when: false
-  when: (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
+  when:
+    - oc_mirror_self_heal_retry | bool
+    - (_archive_gap_scan_1.stdout | from_json).gap_repos | length > 0
 
 - name: Determine the final set of repos needing the cache handoff
   set_fact:
@@ -327,7 +287,7 @@
 # merged into deploy_mirror_registry's own cache before the disk-to-mirror push.
 - name: Build the cache handoff for the bastion's disk-to-mirror step
   vars:
-    _registry_v2_dir: "{{ oc_mirror_workspace }}/cache/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _handoff_v2_dir: "{{ release_cache_handoff_dir }}/.oc-mirror/.cache/docker/registry/v2"
   command: >-
     python3 {{ role_path }}/files/build_cache_handoff.py

@@ -21,6 +21,10 @@ staging host — the first step of the disconnected mirroring pattern.
 - `ocp_mirror_url` derives its `openshift-v<major>` path segment from
   `openshift_version` itself, not a hardcoded `v4` — this needs no edit when the
   customer's production deployment moves to OCP 5.0.
+- Mirroring many operators at once needs proportionally more disk headroom than
+  mirroring a few — `oc_mirror_operator_batch_size` caps how many are mirrored per
+  `oc-mirror` invocation to keep any one run's peak footprint bounded. See "Batched
+  mirroring" below before raising it.
 
 ## Full Details:
 
@@ -89,6 +93,13 @@ immediately, which — per the bug above — could abort a run that had actually
 succeeded, before the archive-gap scan/self-heal retry ever got a chance to run.
 
 ## Known `oc-mirror --v2` defect: multi-catalog mirror-to-disk can drop a tag's blob
+
+> **Update 2026-12-16:** the in-place self-heal retry described below is now opt-in
+> (`oc_mirror_self_heal_retry`, default `false`). A real run replaced a complete
+> 409 GB archive with a 57 GB incremental one when the retry fired, because
+> oc-mirror rewrites the tars on every run. Gap repos are carried by the cache
+> handoff instead, which reads the cache directly. If you enable the retry, the
+> existing tars are set aside first and the retry's tar is kept as the last part.
 
 Confirmed against a real run: with `oc_mirror_operator_packages` split across three
 operator catalogs (redhat/community/certified, per `defaults/main.yaml`), one
@@ -240,9 +251,46 @@ feature role pulls directly (not via an operator Subscription/bundle) that
 (`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
 `kubernetes-nmstate-operator`, `cincinnati-operator`, `local-storage-operator`,
 `nginx-gateway-fabric`) mirrored purely for the application teams' own OLM use — none
-of this repo's `roles/ocp/configure_*` roles install or consume them, so they have no
-matching `operator_catalog` entry. `nginx-gateway-fabric` pins `catalog: certified`
-since it isn't in `redhat-operators`; the rest use their catalog's default channel.
+of this repo's `roles/ocp/configure_*` roles install or consume them, but as of
+2026-12-15 they're still sourced from `operator_catalog` the same way as every other
+operator here, for one single edit location. `nginx-gateway-fabric` also pins
+`catalog: certified` in `operator_catalog` since it isn't in `redhat-operators`.
+
+**Every package here must pin an explicit `channel`**, never rely on omitting it to
+mean "default channel only": see `defaults/main.yaml`'s comment above this block for
+the confirmed oc-mirror v2 behavior that bug relied on incorrectly. Prefer a real
+version-specific channel over a bare `stable`/`v1` wherever the catalog actually
+publishes one — `local-storage-operator` genuinely version-pins (`stable-4.X`,
+matching every other operator in this list). The other four
+(`cluster-observability-operator`, `openshift-custom-metrics-autoscaler-operator`,
+`kubernetes-nmstate-operator`, `cincinnati-operator`) only ever publish a single bare
+channel (`stable` or, for `cincinnati-operator`, `v1`) — confirmed against each
+package's public catalog listing/Red Hat docs 2026-12-15, not a shortcut taken here.
+`cluster-observability-operator`'s `stable` pin specifically is unverified against the
+live mirrored catalog — it ships channels more frequently than the others, so confirm
+with `oc get packagemanifest cluster-observability-operator -o
+jsonpath='{.status.channels[*].name}'` once a cluster exists.
+
+### Mirroring an operator this repo doesn't already know about
+
+`oc_mirror_operator_packages_extra` (`defaults/main.yaml`, default `[]`) is appended
+to the end of the built-in list above — set it in `staging/inventory/inventory.yaml`'s
+`vars:` block (not here) to mirror an operator this repo has no built-in entry for
+(e.g. a customer-specific operator, or Red Hat AI/OCP AI add-ons). Same shape as every
+entry above: a bare string for the catalog default, or a `{name, channel, catalog?}`
+dict to pin one explicitly — same "must pin an explicit channel" rule applies. Entries
+here fall into whichever batch they land in positionally (see "Batched mirroring"
+below) — not isolated into their own batch — but the **full**, unbatched
+`imageset-config.yaml` that actually ships to the bastion always includes every extra
+entry regardless of batching, so this has no effect on what ultimately gets mirrored.
+See `docs/cluster-upgrades.md` "Adding a new operator" for the full install/upgrade
+procedure and how to avoid IDMS/ITMS conflicts with any operator mirrored outside this
+pipeline entirely.
+
+A package entry may also carry a `channels` list to mirror several channels (the
+head of each) — used for `quay-operator` via `operator_catalog.quay.upgrade_path`,
+since Quay can only be upgraded one minor channel at a time. `channel` stays the final
+target (and the catalog `defaultChannel`).
 
 ### Updating a mirrored operator's channel
 
@@ -328,22 +376,109 @@ scan/retry mechanism detects or recovers from on its own — these flags let `oc
 itself ride out a transient failure instead of needing a human to notice and re-run
 the whole role.
 
-## `oc_mirror_job_timeout`: a hard kill ceiling, shared by the primary run and the self-heal retry
+## Batched mirroring
+
+Confirmed live: mirroring a large batch of operators in one `oc-mirror` invocation
+needs disk headroom proportional to the *whole batch's* combined working set all at
+once, while the same operators mirrored a few at a time each stay well within the
+same disk limit — the total bytes mirrored over time end up similar either way, but
+one combined run's **peak** usage scales with how many operators are requested in
+that single pass. This isn't an `oc-mirror` defect, just how a single-pass
+"mirror everything requested" tool scales with request size.
+
+`oc_mirror_operator_batch_size` (default `5`) splits `oc_mirror_operator_packages`
+into fixed-size groups and runs a separate `oc-mirror` invocation per group
+(`tasks/_mirror_operator_batch.yml`, looped from `tasks/main.yaml`'s "Mirror each
+operator batch to disk"), so any one invocation's peak footprint stays bounded
+regardless of how many operators are configured overall. Every pass shares one cache and one
+archive directory, but **the archive is not additive on its own**: each `oc-mirror`
+run deletes the `mirror_*.tar` files already in the destination and writes only what
+its history (`archive/working-dir/.history`) hasn't archived yet (confirmed with
+oc-mirror 4.22 — a rerun with everything already archived produced a 0-blob tar).
+After each pass this role therefore moves the finished tar to
+`oc_mirror_archive_parts_dir` as the next `mirror_NNNNNN.tar`, and moves all of them
+back once the last pass is done. The bastion's disk-to-mirror step extracts every
+`mirror_*.tar` in order (tested with two separately produced tars). Only
+the first batch pulls the platform release channel (`imageset-config.yaml.j2`'s
+`_imageset_include_platform`) — that's one-time content, not per-batch.
+`oc_mirror_additional_images` get their own final pass, after the operator batches, so
+a large image list doesn't add to the first batch's footprint and a failure there
+doesn't redo the operator work. Batches are per operator **package**: a single large
+operator (e.g. `rhods-operator`, ~148 images / ~390 GB) is never split.
+
+The archive-gap scan/self-heal retry and the cache handoff (below) still run once,
+after all batches complete, against the fully-populated cache — unchanged from
+before batching existed. Error-checking (`mirroring_errors_*.txt`) happens per batch
+instead, inside `_mirror_operator_batch.yml`, so an early batch's failure can't be
+masked by a later batch succeeding and overwriting the same registered variables.
+
+Batching bounds one invocation's working set, not the total: the cache and the
+finished archives accumulate in the same workspace, so the end-of-run footprint is
+roughly twice the mirrored content. See "Disk sizing" below.
+
+Lower `oc_mirror_operator_batch_size` further if disk is still tight even at the
+default; raise it to reduce the number of separate `oc-mirror` invocations once disk
+headroom isn't a concern (fewer, larger invocations trade disk headroom for a
+simpler/faster run — there's no "unbatched" option, minimum is 1).
+
+## Reducing what gets mirrored
+
+`oc_mirror_blocked_images` is a list of regexes rendered into the ImageSetConfiguration's
+`blockedImages`. A match anywhere in the image reference is skipped, **including an
+operator's relatedImages** — the only way to leave out images the bundle lists for
+components you don't enable. Tested with oc-mirror 4.22.17 on a small operator
+(`--dry-run`: 5 images, 3 with two regexes blocked); regex support needs 4.20+.
+`oc_mirror_additional_images_exclude_regex` does the same for `additionalImages`.
+
+Block only what the enabled components can't pull: anything still referenced by an
+enabled component fails with `ImagePullBackOff`. Check the effect before a long run —
+`oc-mirror --v2 --dry-run` writes the image list to `working-dir/dry-run/mapping.txt`.
+See `docs/openshift-ai-test-runbook.md` for an OpenShift AI example.
+
+## Recovering an archive that was replaced by a rerun
+
+Symptom: `mirror_000001.tar` is far smaller than the cache (e.g. 57 GB against a
+392 GB cache) after a run that took the opt-in self-heal retry, or after earlier
+versions of this role ran several passes. The cache is intact; only the archive is
+short. To rebuild it, move the short tar away, delete
+`<oc_mirror_workspace>/archive/working-dir/.history`, and run the role again: with a
+warm cache and no history, oc-mirror archives everything again (verified on a small
+image set; expect cache + full archive on disk, e.g. ~800 GB for `rhods-operator`).
+
+## Disk sizing
+
+`oc-mirror` needs the blob cache **and** the tar archives on disk at once, so plan for
+about twice the content size (measured: `rhods-operator` alone ~392 GB cache + ~392 GB
+archive; with 48 RHOAI additional images ~662 GB cache). `package_bastion_bundle` then
+builds the final bundle `tar.gz` from hardlinked content, which needs roughly another
+copy of the archive.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `staging_root_dir` | `/opt/staging` | Move the whole workspace to a larger volume |
+| `oc_mirror_cache_dir` | `<workspace>/cache` | Put the cache on a separate volume from the archive, so each needs only its own share |
+| `oc_mirror_min_free_gb` | `0` | Fail at the start of each pass if the archive or cache volume has less free (0 = only log free space) |
+| `oc_mirror_additional_images_exclude_regex` | `""` | Skip additional images matching the regex, e.g. `cuda\|rocm` when there are no GPUs |
+
+Every pass logs free space on both volumes, so a shortfall shows up before a
+multi-hour pass rather than at tar creation. Unverified against a live run: the new
+`oc_mirror_cache_dir` split and the separate additional-images pass (rendered and
+syntax-checked only).
+
+## `oc_mirror_job_timeout`: a hard kill ceiling, shared by every batch and the self-heal retry
 
 `oc_mirror_job_timeout` (default `28800`, 8h — raised from `14400`/4h) isn't just a
 polling budget: it's the `async:` value Ansible enforces as a hard kill timeout on the
-background job itself, for **both** the primary "Mirror release and operator content
-to disk" task and the "Re-run oc-mirror once in place to self-heal archive gaps" task
-above — each gets its own independent ceiling of this same value, but a run that hits
-both (see "Known oc-mirror --v2 defect" above — for a large, multi-catalog
-`oc_mirror_operator_packages` list, this is closer to deterministic than
-occasional) is really paying for two oc-mirror invocations, against a var that used
-to be sized for one. Confirmed live: a real customer run needed to double the
-previous 4h default to run reliably, almost certainly because the self-heal retry
-was firing on (effectively) every run. Raising this doesn't make the retry fire less
-often — it only gives both invocations enough headroom not to be killed mid-run; see
-"Why the self-heal retry isn't actually automation-specific" below for why the retry
-itself can't be tuned away by this var.
+background job itself, for **every** per-batch "Mirror ... to disk" invocation above
+and the "Re-run oc-mirror once in place to self-heal archive gaps" task below — each
+gets its own independent ceiling of this same value. Confirmed live (before batched
+mirroring existed, when this was a single invocation covering every operator at
+once): a real customer run needed to double the previous 4h default to run reliably,
+almost certainly because the self-heal retry was firing on (effectively) every run
+(see "Known oc-mirror --v2 defect" above). Raising this doesn't make the retry fire
+less often — it only gives each invocation enough headroom not to be killed mid-run;
+see "Why the self-heal retry isn't actually automation-specific" below for why the
+retry itself can't be tuned away by this var.
 
 ## Progress reporting
 

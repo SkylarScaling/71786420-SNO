@@ -153,7 +153,10 @@ manifests as bootstrapping silently timing out rather than a clear auth error). 
 bastion has no internet route at all (§2), so it can't fetch the
 `mirror-registry`/`oc-mirror`/`openshift-install`/`oc`/`helm`/`rclone` tool tarballs
 itself either — `stage_mirror_content` downloads all of them on the
-internet-connected staging host under `mirror_installers_dir`, and
+internet-connected staging host under `mirror_installers_dir` (all staging-side
+working directories — oc-mirror workspace, installers, application content and the
+`export/` directory holding the bundle files to carry across — sit under the single
+`staging_root_dir`), and
 `package_bastion_bundle`/`unpack_bastion_bundle` carry them over inside the bundle
 the same way they carry the content archive; `deploy_mirror_registry` unarchives
 `mirror-registry`/`oc-mirror` from that bundled local copy, and
@@ -210,7 +213,26 @@ default `redhat` index, a `catalog` (`certified`/`community`/`marketplace`) — 
 `staging/inventory/inventory.yaml` for the confirmed values used by the roles below.
 Every feature role below that installs an operator has a corresponding
 `operator_catalog` entry; update that entry only, never a role's own
-`defaults/main.yaml`.
+`defaults/main.yaml`. Every entry must pin an explicit `channel` — confirmed via
+research: omitting it doesn't mean "catalog-default channel" the way an earlier
+version of this repo assumed, it means oc-mirror mirrors the head of *every* channel
+that package has ever published, a real contributor to excess mirror size.
+`oc_mirror_operator_packages_extra` mirrors any additional operator this repo has no
+built-in entry for — see `docs/cluster-upgrades.md` "Adding a new operator" for the
+full procedure and how to avoid IDMS/ITMS conflicts with operators mirrored through a
+separate, customer-owned process.
+
+`oc-mirror` mirrors operators in fixed-size batches
+(`oc_mirror_operator_batch_size`, default 5), not all at once — confirmed live,
+mirroring many operators in a single invocation needs disk headroom proportional to
+the whole batch's combined size at once, while the same content mirrored a few
+operators at a time stays within the same disk limit. Additional images are mirrored
+in their own final pass, the cache can live on a separate volume
+(`oc_mirror_cache_dir`), and `oc_mirror_min_free_gb` fails a pass early on low disk.
+Each pass's archive tar is set aside and restored after the last pass, because
+oc-mirror replaces the tars on every run. Batching is per operator package and cache plus archive both stay on disk, so size
+staging at roughly twice the content. See `stage_mirror_content`'s README "Batched
+mirroring" and "Disk sizing".
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the
@@ -327,6 +349,16 @@ all deployed and managed by the application team's own stack — out of scope fo
 repo, which only provisions the platform (storage, networking, backup, observability,
 alerting) they run on top of. This repo mirrors none of their operators and creates
 none of their CRs.
+
+The application *images, manifests and helm charts* themselves reach the cluster
+through the same disconnected path as everything else: on staging,
+`stage_app_content` runs the customer's scripts to pull them from Harbor into
+`app-content/` (tarred and shipped inside the bastion bundle); on the bastion,
+`push_app_images_to_quay` runs the customer's push scripts to load the images into the
+on-cluster Quay. Both script directories (`staging/scripts/app-content/`,
+`bastion/scripts/app-images/`) are customer-supplied. This repo supplies the
+execution, credentials, paths and transport, not the pull/push logic, and does not
+create Quay users or organizations.
 
 ## 8. Backup, DR & external export
 
@@ -519,12 +551,14 @@ no reference rescue image has been built/staged yet.
   re-mirrored operator channel bump would never actually reach OLM's in-cluster
   `CatalogSource` (confirmed-by-design gap, see that role's README). Rollback is via
   OADP restore, not `oc adm upgrade` rollback — SNO has no second control plane to
-  fail over to. After the OCP upgrade completes, the role runs `oc adm prune images`
-  (`sno_upgrade_prune_images`, default on) to reclaim space from superseded
-  release/operator/machine-os images — this is a disk-constrained single-node cluster
-  on a fixed RAID5 pool, and the upgrade itself doesn't purge anything. The on-cluster
-  Quay registry (`configure_onprem_quay`, application images) has no equivalent
-  GC/retention policy configured yet — see that role's and `sno_upgrade`'s READMEs.
+  fail over to. The role's optional `oc adm prune images` step (`sno_upgrade_prune_images`,
+  default off) only applies to the integrated image registry, which is disabled on
+  bare metal, so it is a no-op here. Superseded content in the bastion's mirror
+  registry is removed on request by `prune_mirror_registry`
+  (`bastion/playbooks/prune-mirror-registry.yaml`, oc-mirror v2 delete, dry run by
+  default). The on-cluster Quay registry (`configure_onprem_quay`, application
+  images) has a registry-wide auto-prune retention policy (default: newest 3 tags per
+  repository, `quay_auto_prune_*`) — see that role's README "Image retention".
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind
   `simulate_node_failure_confirm: true`.
 - **Must-gather / support escalation**: not yet automated as a role — customer's

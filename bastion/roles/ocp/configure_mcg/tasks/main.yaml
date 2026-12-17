@@ -1,4 +1,15 @@
 ---
+# ODF upgrades one minor at a time; its sub-operators follow odf-operator's channel.
+- name: Step the ODF operator through its upgrade channels
+  include_role:
+    name: upgrade_operator_channels
+  vars:
+    uoc_name: odf-operator
+    uoc_namespace: openshift-storage
+    uoc_target_channel: "{{ mcg_channel }}"
+    uoc_upgrade_path: "{{ operator_catalog.odf.upgrade_path | default([]) }}"
+    uoc_wait_all_csvs: true
+
 - name: Install ODF operator (namespace, operator group, subscription) for MCG/NooBaa
   kubernetes.core.k8s:
     kubeconfig: "{{ sno_kubeconfig }}"

@@ -1,0 +1,81 @@
+---
+- name: Remove any stale app-content tar when no scripts are configured
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ app_content_tar }}"
+    - "{{ app_content_tar }}.sha256"
+  when: app_content_scripts | length == 0
+
+- name: Report that application content staging is skipped
+  debug:
+    msg: "app_content_scripts is empty — skipping Harbor application content staging."
+  when: app_content_scripts | length == 0
+
+- name: Stage application content from Harbor
+  when: app_content_scripts | length > 0
+  block:
+    - name: Ensure the app-content output directory exists
+      file:
+        path: "{{ app_content_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Check each configured script exists
+      stat:
+        path: "{{ app_content_scripts_dir }}/{{ item.path }}"
+      loop: "{{ app_content_scripts }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _app_content_script_stat
+
+    - name: Fail if a configured script is missing
+      fail:
+        msg: "{{ app_content_scripts_dir }}/{{ item.item.path }} not found — add it to staging/scripts/app-content/."
+      when: not item.stat.exists
+      loop: "{{ _app_content_script_stat.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    # Scripts run under the same interpreter as Ansible (its venv), so any module they
+    # need must be installed there. Credentials go in via the environment only.
+    - name: Run the application content scripts
+      command: >-
+        {{ ansible_playbook_python }} {{ item.path }}
+        {{ (item.args | default([])) | map('quote') | join(' ') }}
+      args:
+        chdir: "{{ app_content_scripts_dir }}"
+      environment:
+        APP_CONTENT_DIR: "{{ app_content_dir }}"
+        HARBOR_URL: "{{ harbor_url }}"
+        HARBOR_USERNAME: "{{ harbor_username }}"
+        HARBOR_PASSWORD: "{{ harbor_password }}"
+      async: "{{ app_content_script_timeout }}"
+      poll: 30
+      loop: "{{ app_content_scripts }}"
+      loop_control:
+        label: "{{ item.path }}"
+      changed_when: true
+
+    - name: Find what the scripts produced
+      find:
+        paths: "{{ app_content_dir }}"
+        file_type: any
+        recurse: false
+      register: _app_content_listing
+
+    - name: Fail if the scripts produced nothing
+      fail:
+        msg: "{{ app_content_dir }} is empty after running the scripts — they must write into $APP_CONTENT_DIR."
+      when: _app_content_listing.matched == 0
+
+    - name: Archive the application content into one tar
+      command: "tar -cf {{ app_content_tar }} -C {{ app_content_dir }} ."
+      changed_when: true
+
+    - name: Checksum the tar so the bastion can verify it after transfer
+      shell: "sha256sum {{ app_content_tar | basename }} > {{ app_content_tar | basename }}.sha256"
+      args:
+        chdir: "{{ app_content_tar | dirname }}"
+      changed_when: true

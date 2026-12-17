@@ -9,12 +9,9 @@
     state: directory
     mode: '0755'
 
-# _bastion_facing_role_vars is the permanent, reviewable list of role-default vars
-# that must reach the bastion — add new ones here deliberately. _inventory_only_vars
-# lets an ad-hoc var added directly to inventory.yaml reach the bastion immediately
-# for one-off testing; migrate it into an explicit list once it's permanent.
-# _explicit_template_vars excludes anything bastion-resolved-vars.yaml.j2 already
-# hand-lists, so nothing emits twice.
+# _bastion_facing_role_vars: role-default vars that must reach the bastion (add
+# deliberately). _inventory_only_vars: any other inventory var, shipped automatically.
+# _explicit_template_vars: already hand-listed in bastion-resolved-vars.yaml.j2.
 - name: Determine which extra vars need to reach the bastion beyond the hand-listed ones
   vars:
     _bastion_facing_role_vars:
@@ -71,6 +68,12 @@
       - bastion_rpm_resolve_installroot
       - oc_mirror_workspace
       - bastion_bundle_export_dir
+      - staging_root_dir
+      - app_content_dir
+      - app_content_scripts
+      - harbor_url
+      - harbor_username
+      - harbor_password
     _inventory_only_vars: "{{ (lookup('file', inventory_file) | from_yaml).all.vars.keys() | list }}"
   set_fact:
     _bastion_extra_var_names: >-
@@ -117,7 +120,7 @@
 
 # Staged into one directory first so the resulting tar.gz extracts with predictable
 # top-level entries (bastion/, mirror-content/, mirror-installers/, release-cache/,
-# relay-key, bastion-resolved-vars.yaml) regardless of each source's own path.
+# app-content/ (optional), relay-key, bastion-resolved-vars.yaml) regardless of each source's own path.
 - name: Ensure a clean staging-root directory for assembling the bundle contents
   file:
     path: "{{ bastion_bundle_export_dir }}/bundle-root"
@@ -125,11 +128,8 @@
     mode: '0755'
   loop: [absent, directory]
 
-# Hardlinked (`cp -al`), not copied — avoids a second multi-GB physical copy of
-# read-only mirror/installer content when source and dest share a filesystem. Falls
-# back to a real copy (`cp -an`) for whatever couldn't be hardlinked (cross-mount, or
-# root-owned files blocked by the kernel's protected_hardlinks); `-n` skips files the
-# first pass already linked instead of failing on "same file".
+# Hardlinked (`cp -al`) to avoid a second multi-GB copy; falls back to `cp -an` for
+# anything that can't be hardlinked (cross-mount, protected_hardlinks).
 - name: Copy the bastion/ automation tree into the bundle root
   shell: >
     mkdir -p "{{ bastion_bundle_export_dir }}/bundle-root/bastion" &&
@@ -173,6 +173,20 @@
     (cp -al "{{ release_cache_handoff_dir }}/." "{{ bastion_bundle_export_dir }}/bundle-root/release-cache/"
     || cp -an "{{ release_cache_handoff_dir }}/." "{{ bastion_bundle_export_dir }}/bundle-root/release-cache/")
   changed_when: true
+
+# Built by stage_app_content, if any scripts were configured.
+- name: Check whether application content was staged
+  stat:
+    path: "{{ app_content_tar }}"
+  register: _app_content_tar_stat
+
+- name: Copy the application content tar and checksum into the bundle root
+  shell: >
+    mkdir -p "{{ bastion_bundle_export_dir }}/bundle-root/app-content" &&
+    (cp -al "{{ app_content_tar }}" "{{ app_content_tar }}.sha256" "{{ bastion_bundle_export_dir }}/bundle-root/app-content/"
+    || cp -a "{{ app_content_tar }}" "{{ app_content_tar }}.sha256" "{{ bastion_bundle_export_dir }}/bundle-root/app-content/")
+  changed_when: true
+  when: _app_content_tar_stat.stat.exists
 
 - name: Copy the flattened resolved-vars file into the bundle root
   copy:
@@ -232,7 +246,7 @@
       - "working directory there:"
       - "  mkdir -p ~/sno-deploy"
       - "  tar -xzf {{ bastion_bundle_name }} -C ~/sno-deploy"
-      - "It unpacks to bastion/, mirror-content/, mirror-installers/, release-cache/, relay-key, and"
+      - "It unpacks to bastion/, mirror-content/, mirror-installers/, release-cache/, app-content/ (if staged), relay-key, and"
       - "bastion-resolved-vars.yaml — a complete, self-sufficient checkout. Then:"
       - "  cd ~/sno-deploy/bastion/playbooks"
       - "  ansible-playbook provision-sno.yaml -i ../inventory/inventory.yaml"

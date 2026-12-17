@@ -1,0 +1,74 @@
+---
+# One step: switch the Subscription to uoc_hop_channel and wait until the matching
+# CSV is installed and Succeeded.
+- name: "Switch {{ uoc_name }} to {{ uoc_hop_channel }}"
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: patched
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ uoc_namespace }}"
+    name: "{{ uoc_name }}"
+    definition:
+      spec:
+        channel: "{{ uoc_hop_channel }}"
+
+- name: "Wait for {{ uoc_name }} to finish installing {{ uoc_hop_channel }}"
+  vars:
+    _hop_minor: "{{ uoc_hop_channel | regex_findall('-[0-9]+\\.([0-9]+)$') }}"
+  block:
+    - name: Wait for the installed CSV to match the resolved CSV and this channel's minor
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: operators.coreos.com/v1alpha1
+        kind: Subscription
+        namespace: "{{ uoc_namespace }}"
+        name: "{{ uoc_name }}"
+      register: _uoc_sub
+      until: >-
+        _uoc_sub.resources | length > 0
+        and _uoc_sub.resources[0].status.currentCSV | default('') != ''
+        and _uoc_sub.resources[0].status.installedCSV | default('') == _uoc_sub.resources[0].status.currentCSV
+        and (not _hop_minor
+             or (_uoc_sub.resources[0].status.installedCSV | regex_findall('\\.v[0-9]+\\.([0-9]+)\\.') | first | default('')) == _hop_minor[0])
+      retries: 60
+      delay: 20
+
+    - name: Wait for that CSV to reach Succeeded
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: operators.coreos.com/v1alpha1
+        kind: ClusterServiceVersion
+        namespace: "{{ uoc_namespace }}"
+        name: "{{ _uoc_sub.resources[0].status.installedCSV }}"
+      register: _uoc_csv
+      until: _uoc_csv.resources | length > 0 and _uoc_csv.resources[0].status.phase | default('') == 'Succeeded'
+      retries: 60
+      delay: 20
+
+    - name: Wait for every CSV in the namespace to be Succeeded
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: operators.coreos.com/v1alpha1
+        kind: ClusterServiceVersion
+        namespace: "{{ uoc_namespace }}"
+      register: _uoc_all_csvs
+      until: >-
+        _uoc_all_csvs.resources | length > 0
+        and (_uoc_all_csvs.resources | map(attribute='status.phase') | reject('equalto', 'Succeeded') | list | length) == 0
+      retries: 90
+      delay: 20
+      when: uoc_wait_all_csvs | bool
+
+    - name: Run the caller's post-step tasks
+      include_tasks: "{{ uoc_post_hop_tasks }}"
+      when: uoc_post_hop_tasks | length > 0
+  rescue:
+    - name: Fail with the Subscription's own status
+      fail:
+        msg: >-
+          {{ uoc_name }} did not finish installing {{ uoc_hop_channel }}.
+          installed={{ _uoc_sub.resources[0].status.installedCSV | default('none') }}
+          current={{ _uoc_sub.resources[0].status.currentCSV | default('none') }}.
+          Check `oc get subscription {{ uoc_name }} -n {{ uoc_namespace }} -o yaml`
+          (status.conditions) and that this channel was mirrored (upgrade_path).

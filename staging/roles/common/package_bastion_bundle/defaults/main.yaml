@@ -1,21 +1,18 @@
 ---
-# media (default): just produce the tar.gz under bastion_bundle_export_dir and print
-# instructions for a human to carry it to the bastion on removable media — the safe
-# default, since this environment is assumed fully disconnected between staging and
-# the bastion (see docs/architectural-decisions.md #2). rsync (opt-in): also push the
-# tar.gz straight to a configured bastion address, for the case where a temporary
-# network path between staging and the bastion genuinely exists (e.g. initial
-# bring-up before the bastion is fully air-gapped).
+# media (default): build the tar.gz and print carry-to-bastion instructions. rsync
+# (opt-in): also push it to bastion_transfer_host, if a temporary network path exists.
 bastion_transfer_method: media
 
-bastion_bundle_export_dir: /tmp/staging-export
+bastion_bundle_export_dir: "{{ staging_root_dir | default('/opt/staging') }}/export"
 bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar.gz"
 
 # Same default paths stage_mirror_content populates (role defaults aren't shared
 # across roles, so duplicated rather than centralized).
-mirror_sync_source_dir: "{{ oc_mirror_workspace | default('/opt/oc-mirror-workspace') }}/archive"
-mirror_installers_dir: /opt/mirror-installers
-release_cache_handoff_dir: "{{ oc_mirror_workspace | default('/opt/oc-mirror-workspace') }}/release-cache-handoff"
+mirror_sync_source_dir: "{{ oc_mirror_workspace | default((staging_root_dir | default('/opt/staging')) ~ '/oc-mirror-workspace') }}/archive"
+mirror_installers_dir: "{{ staging_root_dir | default('/opt/staging') }}/installers"
+# Produced by stage_app_content (same default, duplicated — role defaults aren't shared).
+app_content_tar: "{{ staging_root_dir | default('/opt/staging') }}/app-content.tar"
+release_cache_handoff_dir: "{{ oc_mirror_workspace | default((staging_root_dir | default('/opt/staging')) ~ '/oc-mirror-workspace') }}/release-cache-handoff"
 
 # The root of this checkout's bastion/ tree, bundled wholesale alongside the content —
 # the bastion has no other way to get the automation code itself. Default assumes
@@ -23,11 +20,8 @@ release_cache_handoff_dir: "{{ oc_mirror_workspace | default('/opt/oc-mirror-wor
 # normal clone of this repo).
 bastion_tree_dir: "{{ playbook_dir }}/../../bastion"
 
-# rsync opt-in transfer target — only used when bastion_transfer_method == 'rsync'.
-# A one-directional push FROM staging TO the bastion; no cross-host delegation is
-# needed since staging is the only side acting (contrast with the old
-# sync_mirror_to_bastion role's dual-host delegate_to dance, which existed only
-# because a single controller used to orchestrate both sides at once).
+# rsync target — only used when bastion_transfer_method == 'rsync' (one-way push
+# from staging).
 bastion_transfer_host: ""
 bastion_transfer_user: root
 bastion_transfer_ssh_key: "{{ ssh_private_key }}"

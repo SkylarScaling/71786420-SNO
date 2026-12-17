@@ -99,10 +99,42 @@
       metadata:
         name: "{{ item.path | basename | regex_replace('^cs-(.+)-operator-index-.*\\.yaml$', '\\1-operators') }}"
         namespace: openshift-marketplace
-      spec:
-        sourceType: grpc
-        image: "{{ (lookup('file', item.path) | from_yaml).spec.image }}"
+      spec: "{{ {'updateStrategy': {'registryPoll': {'interval': catalog_source_poll_interval}}} | combine((lookup('file', item.path) | from_yaml).spec) }}"
   loop: "{{ _catalog_source_manifests.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+# An unchanged CatalogSource doesn't make OLM re-read a re-pushed index image (a
+# mirror-refresh reported `ok` while an operator upgrade never rolled out), so recycle
+# the catalog pods — OLM recreates and re-pulls them — and wait for them to serve.
+- name: Restart the catalog pods so they serve the refreshed index
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: absent
+    api_version: v1
+    kind: Pod
+    namespace: openshift-marketplace
+    label_selectors:
+      - "olm.catalogSource={{ item.path | basename | regex_replace('^cs-(.+)-operator-index-.*\\.yaml$', '\\1-operators') }}"
+    wait: true
+  loop: "{{ _catalog_source_manifests.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Wait for each CatalogSource to report READY
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: operators.coreos.com/v1alpha1
+    kind: CatalogSource
+    namespace: openshift-marketplace
+    name: "{{ item.path | basename | regex_replace('^cs-(.+)-operator-index-.*\\.yaml$', '\\1-operators') }}"
+  register: _catalog_state
+  until: _catalog_state.resources | length > 0 and _catalog_state.resources[0].status.connectionState.lastObservedState | default('') == 'READY'
+  retries: 30
+  delay: 10
+  loop: "{{ _catalog_source_manifests.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
 
 # IDMS/ITMS are cluster-wide config.openshift.io objects — the Machine Config
 # Operator renders them into every node's /etc/containers/registries.conf, and that

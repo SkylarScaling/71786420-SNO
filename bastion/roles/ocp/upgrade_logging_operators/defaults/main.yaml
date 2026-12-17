@@ -1,0 +1,3 @@
+---
+# Intermediate channels (shared by both operators), in order, before the target.
+logging_upgrade_path: "{{ operator_catalog.logging.upgrade_path | default([]) }}"

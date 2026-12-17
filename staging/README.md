@@ -28,7 +28,11 @@ default set there would silently win over the real inventory override.
 | `sno_kubeconfig`, `tmp_dir`, `install_dir` | bastion-side `roles/ocp/*` | always `{{ install_dir }}/auth/kubeconfig`; only meaningful once unpacked on the bastion |
 | `machine_network_cidr`, `cluster_network_cidr`, `service_network_cidr` | bastion's `generate_install_config` | |
 | `mirror_registry_quay_hostname`, `mirror_registry_quay_port` | bastion's `deploy_mirror_registry`/`generate_install_config` | the bastion's mirror registry, always used — no connected fallback |
+| `staging_root_dir` | staging roles | single root (default `/opt/staging`) for `oc-mirror-workspace/`, `installers/`, `app-content/` and `export/`; `export/` holds the bundle files to carry to the bastion. Never shipped to the bastion |
+| `app_content_scripts`, `harbor_url`/`_username`/`_password` | `stage_app_content` | customer's scripts in `staging/scripts/app-content/` that pull app images/manifests/charts from Harbor into the bundle |
+| `app_image_push_scripts`, `quay_push_username`/`_password` | bastion's `push_app_images_to_quay` | customer's scripts in `bastion/scripts/app-images/` that push the staged images into Quay |
 | `oc_mirror_operator_packages` | `stage_mirror_content` | list of package names, or `{name, channel}` dicts to pin a non-default channel |
+| `oc_mirror_cache_dir`, `oc_mirror_min_free_gb`, `oc_mirror_additional_images_exclude_regex`, `oc_mirror_self_heal_retry`, `oc_mirror_blocked_images` | `stage_mirror_content` | cache volume, minimum free GiB check per pass, and a regex to skip additional images, an opt-in in-place gap retry, and regexes to skip images (including operator related images) — see that role's README "Disk sizing" |
 | `bastion_transfer_method`, `bastion_transfer_host`/`_user`/`_ssh_key`/`_dest_dir` | `package_bastion_bundle` | `media` (default, physical transfer) or `rsync` (opt-in network push) |
 | `bmc_address`, `bmc_username`, `bmc_password`, `iso_http_url` | bastion's `baremetal_boot_node_via_bmc`/`configure_bastion_services` | fails fast if unset; see that role's README |
 | `rendezvous_ip`, `sno_mac_address`, `dns_server`, `default_gateway`, `ntp_server` | bastion's `roles/baremetal/*` | set once per deployment |

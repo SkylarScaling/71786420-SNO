@@ -1,0 +1,28 @@
+---
+# Included by upgrade_operator_channels after each step: the operator migrates an
+# existing registry to each new minor, so let that finish before the next one.
+- name: Check whether a QuayRegistry already exists
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: quay.redhat.com/v1
+    kind: QuayRegistry
+    namespace: "{{ quay_namespace }}"
+  register: _quay_registries
+
+- name: Wait for the QuayRegistry to report the new version as Available
+  vars:
+    _hop_minor: "{{ uoc_hop_channel | regex_findall('-[0-9]+\\.([0-9]+)$') }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: quay.redhat.com/v1
+    kind: QuayRegistry
+    namespace: "{{ quay_namespace }}"
+  register: _quay_registry
+  until: >-
+    _quay_registry.resources | length > 0
+    and (not _hop_minor or (_quay_registry.resources[0].status.currentVersion | default('')).split('.')[1:2] == _hop_minor)
+    and (_quay_registry.resources[0].status.conditions | default([])
+         | selectattr('type', 'equalto', 'Available') | map(attribute='status') | list) == ['True']
+  retries: 90
+  delay: 20
+  when: _quay_registries.resources | length > 0

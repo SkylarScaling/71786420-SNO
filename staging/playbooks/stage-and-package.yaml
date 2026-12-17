@@ -34,5 +34,9 @@
       tags: [stage]
 
     - import_role:
+        name: stage_app_content
+      tags: [stage, stage_app_content]
+
+    - import_role:
         name: package_bastion_bundle
       tags: [package]

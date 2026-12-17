@@ -1,0 +1,15 @@
+---
+# Red Hat requires the Loki and Logging operators on the same channel, Loki first, and
+# no jump larger than N+2 — so both are moved one channel at a time, in lockstep.
+- name: Fail if Loki and Logging are not pinned to the same channel
+  assert:
+    that: operator_catalog.loki.channel == operator_catalog.logging.channel
+    fail_msg: >-
+      operator_catalog.loki.channel ({{ operator_catalog.loki.channel }}) and
+      operator_catalog.logging.channel ({{ operator_catalog.logging.channel }}) must match.
+
+- name: Move both operators to each channel, Loki first
+  include_tasks: _step.yml
+  loop: "{{ logging_upgrade_path + [operator_catalog.logging.channel] }}"
+  loop_control:
+    loop_var: _logging_step_channel

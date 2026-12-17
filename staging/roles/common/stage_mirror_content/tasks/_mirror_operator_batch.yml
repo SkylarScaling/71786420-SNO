@@ -1,0 +1,106 @@
+---
+# Mirrors one pass (an operator batch, or the additional images) to disk — looped from
+# main.yaml. Not meant to run standalone: relies on _pass/_batch_label. See README
+# "Batched mirroring".
+
+- name: "Check free disk space for {{ _batch_label }}"
+  include_tasks: _check_free_space.yml
+
+- name: "Render the oc-mirror ImageSetConfiguration for {{ _batch_label }}"
+  template:
+    src: imageset-config.yaml.j2
+    dest: "{{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml"
+    mode: '0600'
+  vars:
+    _imageset_packages: "{{ _pass.packages }}"
+    _imageset_include_platform: "{{ _pass.platform }}"
+    _imageset_include_operators: "{{ _pass.operators }}"
+    _imageset_include_additional: "{{ _pass.additional }}"
+
+- name: "Mirror {{ _batch_label }} to disk (requires internet access + the real pull secret)"
+  command: >
+    {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml
+    --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
+    --image-timeout={{ oc_mirror_image_timeout }}
+    --cache-dir {{ oc_mirror_cache_dir }}
+    file://{{ oc_mirror_workspace }}/archive
+  args:
+    chdir: "{{ oc_mirror_workspace }}"
+  async: "{{ oc_mirror_job_timeout }}"
+  poll: 0
+  register: _stage_mirror_job
+
+# Avoids reusing a previous batch's stale "finished"/rc, which would skip polling
+# and error-checking for every batch after the first.
+- name: Reset stale completion status from any previous batch
+  set_fact:
+    _stage_mirror_status: { finished: false }
+
+- name: "Poll and report oc-mirror progress until {{ _batch_label }} completes"
+  include_tasks: _poll_oc_mirror_progress.yml
+  loop: "{{ range(0, (oc_mirror_job_timeout / oc_mirror_poll_interval) | round(0, 'ceil') | int + 1) | list }}"
+  loop_control:
+    loop_var: _poll_iteration
+    label: "poll {{ _poll_iteration }}"
+  when: not _stage_mirror_status.finished
+
+- name: "Collect likely-relevant error lines from {{ _batch_label }}'s oc-mirror logs"
+  shell: >
+    grep -rihE "error|not found|invalid|failed|unauthorized" {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log 2>/dev/null | tail -n 30
+  register: _stage_mirror_error_lines
+  changed_when: false
+  failed_when: false
+  when: _stage_mirror_status.rc | default(0) != 0
+
+# Exit code alone isn't reliable (Red Hat KB 7062641/OCPBUGS-49880) — check
+# mirroring_errors_*.txt instead, scoped per batch.
+- name: "Check for oc-mirror's own generated error-summary file(s) after {{ _batch_label }}"
+  find:
+    paths: "{{ oc_mirror_workspace }}/archive/working-dir"
+    patterns: "mirroring_errors_*.txt"
+    recurse: true
+  register: _stage_mirror_error_files
+  when: _stage_mirror_status.rc | default(0) != 0
+
+- name: "Read oc-mirror's own error-summary file(s) for {{ _batch_label }}, if any were written"
+  slurp:
+    src: "{{ item.path }}"
+  loop: "{{ _stage_mirror_error_files.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _stage_mirror_error_file_contents
+  when: _stage_mirror_status.rc | default(0) != 0 and _stage_mirror_error_files.matched | default(0) > 0
+
+- name: "Warn (don't fail) if {{ _batch_label }} exited nonzero but wrote no real error content"
+  debug:
+    msg: |-
+      oc-mirror exited nonzero (rc={{ _stage_mirror_status.rc }}) for {{ _batch_label }}
+      but wrote no mirroring_errors_*.txt content under
+      {{ oc_mirror_workspace }}/archive/working-dir/ — per Red Hat KB
+      7062641/OCPBUGS-49880, oc-mirror v2's exit code alone isn't a reliable signal.
+      Continuing; the archive-gap scan after all batches complete is the real check
+      for whether this mirror is actually usable.
+  when:
+    - _stage_mirror_status.rc | default(0) != 0
+    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) == 0
+
+- name: "Fail if {{ _batch_label }}'s error-summary file reports real failures"
+  fail:
+    msg: |-
+      oc-mirror reported real failures for {{ _batch_label }}
+      (mirroring_errors_*.txt under {{ oc_mirror_workspace }}/archive/working-dir/):
+      {{ (_stage_mirror_error_file_contents.results | map(attribute='content') | map('b64decode') | join('\n---\n')) }}
+      Likely-relevant lines from {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log:
+      {{ _stage_mirror_error_lines.stdout | default('') | trim | default('(none matched)', true) }}
+      A common cause: an operator package/channel pinned in oc_mirror_operator_packages
+      (staging/roles/common/stage_mirror_content/defaults/main.yaml) no longer exists
+      in the current catalog — see that file's comments and this role's README
+      ("Updating a mirrored operator's channel") for the two places a channel bump
+      needs to land together.
+  when:
+    - _stage_mirror_status.rc | default(0) != 0
+    - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) > 0
+
+# oc-mirror replaces mirror_*.tar on its next run — keep this pass's tar.
+- name: "Preserve {{ _batch_label }}'s archive tar"
+  include_tasks: _stash_archive_tars.yml

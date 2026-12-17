@@ -1,0 +1,29 @@
+apiVersion: mirror.openshift.io/v2alpha1
+kind: DeleteImageSetConfiguration
+delete:
+{% if prune_mirror_registry_openshift_versions %}
+  platform:
+    channels:
+{% for v in prune_mirror_registry_openshift_versions %}
+      - name: stable-{{ v.split('.')[:2] | join('.') }}
+        type: ocp
+        minVersion: {{ v }}
+        maxVersion: {{ v }}
+{% endfor %}
+{% endif %}
+{% if prune_mirror_registry_operators %}
+  operators:
+{% for op in prune_mirror_registry_operators %}
+    - catalog: "{{ op.catalog }}"
+      packages:
+{% for pkg in op.packages %}
+        - name: {{ pkg.name }}
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% if prune_mirror_registry_additional_images %}
+  additionalImages:
+{% for image in prune_mirror_registry_additional_images %}
+    - name: {{ image }}
+{% endfor %}
+{% endif %}

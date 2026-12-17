@@ -58,6 +58,11 @@ ansible-playbook destroy-sno.yaml -i ../inventory/inventory.yaml
 # on-cluster app Quay
 ansible-playbook mirror-refresh.yaml -i ../inventory/inventory.yaml
 
+# Delete a superseded release from the mirror registry after an upgrade (dry run
+# first; add -e prune_mirror_registry_confirm=true to actually delete)
+ansible-playbook prune-mirror-registry.yaml -i ../inventory/inventory.yaml \
+  -e '{"prune_mirror_registry_openshift_versions": ["<old-version>"]}'
+
 # Export app S3 data out of the bastion (periodic/on-demand — there's no always-on
 # path from the cluster to the internet)
 ansible-playbook export-backup.yaml -i ../inventory/inventory.yaml

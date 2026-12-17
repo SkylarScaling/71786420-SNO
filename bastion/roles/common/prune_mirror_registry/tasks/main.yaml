@@ -1,0 +1,88 @@
+---
+- name: Require something to delete
+  assert:
+    that: >-
+      (prune_mirror_registry_openshift_versions | length > 0) or
+      (prune_mirror_registry_operators | length > 0) or
+      (prune_mirror_registry_additional_images | length > 0)
+    fail_msg: >-
+      Nothing to prune — set prune_mirror_registry_openshift_versions,
+      prune_mirror_registry_operators and/or prune_mirror_registry_additional_images.
+
+- name: Fail if a release to delete is the one the cluster is running or targeting
+  when: prune_mirror_registry_openshift_versions | length > 0
+  block:
+    - name: Read the cluster's running and desired versions
+      command: >
+        {{ bin_dir }}/oc --kubeconfig {{ sno_kubeconfig }} get clusterversion version
+        -o jsonpath='{.status.desired.version} {.status.history[0].version}'
+      register: _prune_cluster_versions
+      changed_when: false
+
+    - name: Refuse to delete an in-use release
+      assert:
+        that: >-
+          (prune_mirror_registry_openshift_versions
+           | intersect(_prune_cluster_versions.stdout.split() + [openshift_version])
+           | length) == 0
+        fail_msg: >-
+          {{ prune_mirror_registry_openshift_versions }} includes a version the cluster
+          is running/targeting ({{ _prune_cluster_versions.stdout }}) or openshift_version
+          ({{ openshift_version }}). Only delete superseded releases.
+
+- name: Ensure the delete work directory exists
+  file:
+    path: "{{ mirror_archive_dir }}/delete-config"
+    state: directory
+    mode: '0700'
+
+- name: Render the DeleteImageSetConfiguration
+  template:
+    src: delete-imageset-config.yaml.j2
+    dest: "{{ mirror_archive_dir }}/delete-config/delete-imageset-config.yaml"
+    mode: '0600'
+
+- name: Generate the list of images oc-mirror would delete
+  command: >
+    {{ bin_dir }}/oc-mirror delete --v2
+    --config {{ mirror_archive_dir }}/delete-config/delete-imageset-config.yaml
+    --workspace file://{{ mirror_archive_dir }}
+    --cache-dir {{ oc_mirror_cache_dir }}
+    --generate --delete-id prune
+    docker://{{ mirror_registry_quay_hostname }}:{{ mirror_registry_quay_port }}
+  changed_when: true
+
+- name: Locate the generated delete list
+  find:
+    paths: "{{ mirror_archive_dir }}"
+    patterns: "delete-images-prune.yaml"
+    recurse: true
+  register: _prune_delete_list
+
+- name: Fail if no delete list was generated
+  fail:
+    msg: "oc-mirror produced no delete-images-prune.yaml under {{ mirror_archive_dir }} — check its output above."
+  when: _prune_delete_list.matched != 1
+
+- name: Count the images queued for deletion
+  shell: "grep -c 'imageReference:' {{ _prune_delete_list.files[0].path }} || true"
+  register: _prune_image_count
+  changed_when: false
+
+- name: Report the delete list
+  debug:
+    msg: >-
+      {{ _prune_image_count.stdout }} image(s) queued for deletion, listed in
+      {{ _prune_delete_list.files[0].path }}.
+      {{ 'Deleting now.' if prune_mirror_registry_confirm | bool else
+         'Dry run — review that file, then re-run with -e prune_mirror_registry_confirm=true.' }}
+
+- name: Delete the listed manifests from the mirror registry
+  command: >
+    {{ bin_dir }}/oc-mirror delete --v2
+    --delete-yaml-file {{ _prune_delete_list.files[0].path }}
+    --cache-dir {{ oc_mirror_cache_dir }}
+    {{ '--force-cache-delete true' if prune_mirror_registry_force_cache_delete | bool else '' }}
+    docker://{{ mirror_registry_quay_hostname }}:{{ mirror_registry_quay_port }}
+  when: prune_mirror_registry_confirm | bool
+  changed_when: true

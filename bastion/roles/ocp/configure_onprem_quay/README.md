@@ -52,6 +52,37 @@ reconciles the change and rolls out the application pods on its own.
   application's own database, even though sharing would save a bit more footprint.
   Revisit if resource pressure becomes a real constraint.
 
+## Image retention
+
+Without a retention policy this registry only grows, since application teams push new
+tags on every deploy. This role sets Quay's registry-wide auto-prune
+(`FEATURE_AUTO_PRUNE` + `DEFAULT_NAMESPACE_AUTOPRUNE_POLICY`) in the config bundle.
+Recommended default, change it to suit:
+
+- `quay_auto_prune_enabled` (default `true`): `false` removes the policy entirely.
+- `quay_auto_prune_method` (default `number_of_tags`): keeps the newest N tags per
+  repository. Or `creation_date`: deletes tags older than a span.
+- `quay_auto_prune_value` (default `3`): the tag count, or e.g. `"90d"` for
+  `creation_date`.
+
+Things to tell the application team:
+- **A pruned tag can no longer be pulled by name.** A pod pinned to an old tag fails
+  with `ImagePullBackOff` on its next reschedule/restart once that tag falls outside
+  the policy. The count is of *tags*, not releases — if their pipeline pushes several
+  tags per release (version, git SHA, `latest`), 3 may only be one or two releases, so
+  raise it. Size it to how far back they'd roll back; releases are infrequent here, so
+  a small number already spans a long time.
+- Pruned tags go into Quay's time machine and are only freed after garbage
+  collection, so disk space returns after Quay's tag-expiration window, not
+  immediately. Not yet verified against a live install.
+- Per Red Hat's docs the policy applies to new and existing organizations; confirm with
+  an existing org after the first run. Finer control (per-org/repo policies, tag
+  patterns) is available through Quay's `autoprunepolicy` API and isn't automated here.
+- This is separate from the bastion's install-time mirror registry, which is cleaned
+  up by `roles/common/prune_mirror_registry`.
+- Ask the customer for their real retention requirement and set the vars in
+  `staging/inventory/inventory.yaml`.
+
 ## Trusting the mirror registry and Quay Ingress CAs for image pulls
 
 `route`/`tls` are both operator-managed (see `quayregistry.yaml.j2`), so Quay's
@@ -113,3 +144,38 @@ live**, since the Quay Operator's own Deployment name embeds a patch version
   against a live install; the `-app` suffix doesn't appear in the actual label).
 - Route: `quay-component=quay-app-route` — confirmed live that `quay-component=quay`
   alone matches multiple Quay-managed resources, not just the Route.
+
+## Upgrading the Quay operator
+
+Quay supports upgrading **one minor channel at a time** (3.13 -> 3.14 -> 3.15 ...);
+OLM has no upgrade path across a skipped minor, so a Subscription pointed straight at a
+later channel just sits on the installed version with no error.
+
+To upgrade across several minors, in `staging/inventory/inventory.yaml`:
+
+```yaml
+operator_catalog:
+  quay:
+    channel: stable-3.18                 # final target
+    upgrade_path: [stable-3.14, stable-3.15, stable-3.16, stable-3.17]
+```
+
+Then re-run `stage-and-package.yaml` (mirrors every listed channel), copy the bundle over
+and run `mirror-refresh.yaml`. On the bastion `upgrade_operator_channels` applies each
+channel in turn and, before moving on, waits for the Subscription's installed CSV to reach
+that minor, the CSV to be `Succeeded`, and the `QuayRegistry` to report that version and
+`Available`. It
+resumes from the installed minor, so re-running after a failure is safe. If
+`upgrade_path` is missing a minor, the role fails up front and lists the missing channels.
+
+Unverified against a live cluster: that each channel's head bundle is reachable from the
+previous one with only channel heads mirrored, and the `QuayRegistry` `status.currentVersion`
+field the per-hop wait reads. If a hop times out, the failure message gives the
+Subscription's installed/current CSV.
+
+Recovering a cluster whose Subscription was pointed straight at a far channel: set
+`upgrade_path` as above (the installed minor is detected from the CSV), then run the
+three steps. If the Subscription isn't moving, check:
+- `oc get packagemanifest quay-operator -o jsonpath='{.status.channels[*].name}'` — a
+  missing channel means the catalog pod is stale or that channel wasn't mirrored.
+- `oc get subscription quay-operator -n quay-enterprise -o yaml` — `status.conditions`.

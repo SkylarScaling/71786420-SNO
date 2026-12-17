@@ -41,12 +41,29 @@ re-mirror, then run this role. Requires `sno_upgrade_confirm: true` (`-e`).
   it's safe to skip.
 - `sno_upgrade_target_image`: overrides the `release-image.txt` digest lookup — see
   "Resolving the release image digest" below for when this is needed.
-- `sno_upgrade_prune_images` (default `true`): runs `oc adm prune images --confirm`
-  after the upgrade completes. This is a disk-constrained, single-node cluster on a
-  fixed RAID5 pool — superseded release/operator/machine-os images aren't purged
-  automatically by the upgrade itself and accumulate across every upgrade if left
-  alone. Set `false` to skip (e.g. mid-investigation of a failed upgrade, where you
-  want superseded images still present for debugging).
+- `sno_upgrade_prune_images` (default `false`): runs `oc adm prune images --confirm`
+  after the upgrade completes. Only useful if the cluster's integrated image registry
+  is enabled — see "Image pruning" below before turning it on.
+
+## Image pruning
+
+`oc adm prune images` only prunes images stored in the cluster's **integrated image
+registry**, and only works with a token login (a cert-based kubeconfig fails with a
+missing-token error). On bare metal that registry is `managementState: Removed` by
+default and nothing in this repo enables it, so there is nothing for the command to
+prune: it fails with `unable to find the remote registry host: no managed image
+found`, even with a token. That is why the step is now off by default.
+
+It also never touched the two places that actually consume disk here:
+- **The bastion's mirror registry** (`deploy_mirror_registry`): every re-mirror adds
+  new release/operator content and nothing removes superseded content. Pruning it
+  needs oc-mirror v2's delete workflow — see `roles/common/prune_mirror_registry` and
+  `bastion/playbooks/prune-mirror-registry.yaml`, run after the upgrade completes.
+- **The SNO node's own image store**: reclaimed by kubelet image garbage collection,
+  not by this role.
+
+There is no staging registry: staging mirrors to disk only (`oc_mirror_workspace`),
+so its disk is reclaimed by clearing that workspace, not by a registry prune.
 
 ## Resolving the release image digest
 
@@ -84,16 +101,13 @@ run this role) — don't try to skip straight to the final target in one
 `desiredUpdate` if the graph doesn't support it. Confirm the exact required hop
 sequence against the target version's release notes at the time of the upgrade.
 
-## Known gap: on-cluster Quay (application images) has no pruning here
+## On-cluster Quay (application images)
 
-The pruning step above only covers the cluster's own internal image registry
-(release/operator/machine-os images, via `oc adm prune images`). It does **not**
-touch `roles/ocp/configure_onprem_quay`'s long-term, post-install registry, which
-serves application images and has no garbage-collection/tag-expiration policy
-configured anywhere in that role today. Confirm an actual retention policy with the
-customer (Quay's time-machine/tag-expiration settings are namespace-level, not a
-one-shot prune command) before relying on that registry not filling the same RAID5
-pool over time — not fixed here, flagged as a gap.
+The optional pruning step above only covers the cluster's own integrated image
+registry (disabled by default on bare metal). The application-image registry
+(`roles/ocp/configure_onprem_quay`) isn't affected by upgrades; its growth is bounded
+by a registry-wide auto-prune policy configured in that role — see its README "Image
+retention".
 
 ## Upgrading operators
 

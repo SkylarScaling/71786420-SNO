@@ -1,0 +1,12 @@
+---
+# Puts the tars set aside by _stash_archive_tars.yml back into the archive dir.
+- name: Move the preserved archive tars back into the archive directory
+  shell: |
+    set -e
+    parts="{{ oc_mirror_archive_parts_dir }}"
+    for f in $(ls "$parts"/mirror_*.tar 2>/dev/null | sort); do
+      mv "$f" "{{ oc_mirror_workspace }}/archive/$(basename "$f")"
+    done
+  args:
+    executable: /bin/bash
+  changed_when: true

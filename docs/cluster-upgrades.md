@@ -64,9 +64,23 @@ ansible-playbook upgrade-sno.yaml -e sno_upgrade_confirm=true
 Add `-e '{"sno_upgrade_ack_keys": ["<ack-key-1>", "<ack-key-2>"]}'` if the target
 version's release notes call for acknowledging one or more removed-API/known-issue
 gates (check the release notes for `ack-*` ConfigMap keys before running). Waits for
-the `ClusterVersion` to report `Completed` at the target version, then prunes
-superseded release/operator images (disk-constrained, single-node, fixed RAID5 pool —
-see [`roles/ocp/sno_upgrade`](../bastion/roles/ocp/sno_upgrade/README.md)).
+the `ClusterVersion` to report `Completed` at the target version (image pruning is
+optional and off by default — see [`roles/ocp/sno_upgrade`](../bastion/roles/ocp/sno_upgrade/README.md)).
+
+### 1d. Reclaim mirror-registry space (optional, after the upgrade completes)
+
+```bash
+ansible-playbook prune-mirror-registry.yaml \
+  -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}'
+# review the printed delete list, then:
+ansible-playbook prune-mirror-registry.yaml \
+  -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}' \
+  -e prune_mirror_registry_confirm=true
+```
+
+Deletes the superseded release from the bastion's mirror registry; it refuses to
+delete the running or target version. Space returns once Quay garbage-collects — see
+[`roles/common/prune_mirror_registry`](../bastion/roles/common/prune_mirror_registry/README.md).
 
 ### Why the digest, not just the version
 
@@ -131,13 +145,90 @@ oc get subscription <name> -n <namespace> -o jsonpath='{.spec.channel}'
 oc get csv -n <namespace>
 ```
 
+#### Operators that can't skip channels
+
+OLM won't move a Subscription across a minor it has no upgrade path over, and doesn't
+report an error — the version just doesn't change. When a bump crosses more than the
+operator supports in one step, list the intermediate channels in
+`operator_catalog.<key>.upgrade_path`; they are mirrored and applied in order, and the
+run fails before changing anything if one is missing.
+
+| Operator (`operator_catalog` key) | Per step | Notes |
+|---|---|---|
+| Quay (`quay`) | 1 minor | waits for the `QuayRegistry` after each step |
+| ODF (`odf`) | 1 minor | all sub-packages follow the same path; bump together with the OCP hop |
+| LVMS (`lvms`) | 1 minor (assumed) | channels track OCP minors; bump together with the OCP hop |
+| Loki + Logging (`logging`, `loki`) | up to 2 minors | one shared `logging.upgrade_path`; both channels must match; Loki is moved first, then Logging, at each step |
+
+For an OCP multi-hop (§1), bump ODF and LVMS one minor with each OCP hop rather than
+all at once at the end. Operators with a single channel (OADP, OTel, Tempo, MetalLB,
+Grafana, the application-team operators) need none of this. See
+[`roles/common/upgrade_operator_channels`](../bastion/roles/common/upgrade_operator_channels/README.md).
+
 ### Adding a new operator (not just bumping a channel)
 
-Set `oc_mirror_operator_packages_extra` in `staging/inventory/inventory.yaml` instead
-of editing `stage_mirror_content`'s own defaults, then follow steps 2–4 above. There
-is no step 5 for a brand-new operator this repo doesn't already have a
-`roles/ocp/configure_*` role for — mirroring it only makes it available to OLM, it
-doesn't install or configure it.
+This applies equally whether the operator is being added at first install or bolted
+on later — there's no separate "initial install" procedure, since `stage_mirror_content`
+re-renders the same `oc_mirror_operator_packages` list (built-ins + extras) on every
+`stage-and-package.yaml` run regardless of whether a cluster exists yet.
+
+1. Add an entry to `oc_mirror_operator_packages_extra` in
+   `staging/inventory/inventory.yaml`'s `vars:` block — **don't** edit
+   `stage_mirror_content`'s own `defaults/main.yaml` just to add one operator. Same
+   shape as the built-in list: a bare string for the catalog default, or a `{name,
+   channel, catalog?}` dict to pin a specific channel/non-default catalog. Pin an
+   explicit `channel` — see `stage_mirror_content`'s README "Operator packages
+   mirrored" for why omitting it mirrors far more than intended.
+   ```yaml
+   oc_mirror_operator_packages_extra:
+     - { name: rhods-operator, channel: stable }
+   ```
+2. Follow steps 2–4 above (re-mirror on staging, copy the bundle, `mirror-refresh.yaml`
+   on the bastion) — identical to a channel bump. `mirror-refresh.yaml` re-applies the
+   IDMS/ITMS and re-creates the `redhat-operators`/`certified-operators`/etc.
+   `CatalogSource`s, which is what actually makes the new package resolvable via OLM.
+3. If a cluster already exists, confirm the package is now visible:
+   ```bash
+   oc get packagemanifest <new-operator-name>
+   ```
+   There is no step 5 for an operator this repo doesn't already have a
+   `roles/ocp/configure_*` role for — mirroring it only makes it available to OLM via
+   the usual `Subscription`/`OperatorGroup` you create yourself (or the application
+   team's own tooling creates); it doesn't install or configure anything.
+
+#### Avoiding IDMS/ITMS conflicts with operators mirrored outside this pipeline
+
+A customer may already have their own `ImageDigestMirrorSet`/`ImageTagMirrorSet`
+objects for operators mirrored through a separate process this repo doesn't know
+about (e.g. hand-mirrored OCP AI/RHODS content — see the worked example this section
+used to field as a one-off question). Two things make this safe, and one thing to get
+right:
+
+- **IDMS/ITMS are cluster-scoped and additive.** The Machine Config Operator merges
+  the mirror rules from *every* `ImageDigestMirrorSet`/`ImageTagMirrorSet` object on
+  the cluster into one rendered `/etc/containers/registries.conf` — it does not matter
+  how many separate objects exist, as long as each has its own `metadata.name`. This
+  repo's automation never touches, lists, or needs to know about any IDMS/ITMS object
+  it didn't create itself.
+- **This repo's own generated objects use fixed names and are only ever re-applied in
+  place, never deleted/recreated.** `configure_mirror_catalog_sources` always applies
+  the same two files — `idms-oc-mirror.yaml`/`itms-oc-mirror.yaml` — that oc-mirror v2
+  itself regenerates on every `deploy_mirror_registry` push. The object's
+  `metadata.name` inside those files follows oc-mirror's own deterministic naming
+  (confirm the exact value with `oc get imagedigestmirrorset,imagetagmirrorset` once a
+  cluster exists — expect something consistently named across runs, not a random
+  suffix). **The one real way to create a conflict is naming a customer-managed
+  IDMS/ITMS object with that same name** — don't reuse whatever name `oc get
+  imagedigestmirrorset` shows for this repo's own object when hand-rolling one for
+  something else.
+- **Prefer folding an operator into this pipeline (step 1 above) over hand-rolling a
+  separate IDMS/ITMS for it**, whenever the operator needs to stay in sync with this
+  repo's ongoing upgrade/refresh flow (channel bumps, OCP version bumps,
+  `mirror-refresh.yaml` re-runs). A manually-created IDMS/ITMS outside this pipeline
+  has no automated refresh at all — it's correct only until whatever one-off mirror
+  run produced it goes stale. Reserve a hand-rolled IDMS/ITMS for content that is
+  genuinely mirrored by a completely separate, customer-owned process this repo will
+  never manage.
 
 ---
 
@@ -146,9 +237,11 @@ doesn't install or configure it.
 - No automated pre-check that the OCP target version's release content actually
   finished mirroring before `sno_upgrade` triggers the `ClusterVersion` change —
   confirm `mirror-refresh.yaml` completed successfully first.
-- No automated retention/garbage-collection for `roles/ocp/configure_onprem_quay`'s
-  application-image registry — only the cluster's own internal registry is pruned
-  after an OCP upgrade. See `sno_upgrade`'s README.
+- Post-upgrade image pruning in `sno_upgrade` is off by default (the integrated
+  registry it targets is disabled on bare metal). The bastion's mirror registry is
+  pruned separately (§1d); `roles/ocp/configure_onprem_quay`'s application images are
+  governed by its own retention policy, not by upgrades (see its README "Image
+  retention").
 - Multi-hop OCP upgrade sequencing (§1, "Multi-hop jumps") has to be worked out
   against the target version's release notes each time — nothing here automates
   discovering the required hop sequence.
