@@ -456,6 +456,25 @@ If a bundle was lost, or the bastion's registry/cache was rebuilt, set
 `oc_mirror_force_restart: true` once: it discards the history and the record, so the
 next bundle carries everything.
 
+Each run writes `archive/bundle-info.json` (`incremental`, `earlier_bundle_blobs`,
+`created`), which travels in the bundle. The bastion uses it to catch the two ways
+the chain breaks:
+- `deploy_mirror_registry` refuses an incremental bundle if its cache has no record
+  of an earlier push (`<oc_mirror_cache_dir>/.pushed-bundles`, written after every
+  successful push).
+- `unpack_bastion_bundle` refuses to replace a bundle that was never pushed.
+
+Both failures tell you to re-bundle with `oc_mirror_force_restart: true`. See those
+roles' READMEs.
+
+`oc_mirror_staging_cache_dir` was called `oc_mirror_cache_dir` until 2026-12-17. It
+was renamed because the bastion uses `oc_mirror_cache_dir` for its own persistent
+cache, and `package_bastion_bundle` ships every inventory var to the bastion. Setting
+the old name in the inventory to move the staging cache also moved the bastion's
+cache, so the bastion lost track of earlier bundles' content. The role now prints a
+warning if `oc_mirror_cache_dir` is set on staging. Rename it in the inventory, unless
+you really mean the bastion's cache.
+
 ## Clearing the cache
 
 `oc_mirror_cleanup_cache_after_bundle: true` (default `false`) deletes the cache and
@@ -533,7 +552,7 @@ copy of the archive.
 | Variable | Default | Purpose |
 |---|---|---|
 | `staging_root_dir` | `/opt/staging` | Move the whole workspace to a larger volume |
-| `oc_mirror_cache_dir` | `<workspace>/cache` | Put the cache on a separate volume from the archive, so each needs only its own share |
+| `oc_mirror_staging_cache_dir` | `<workspace>/cache` | Put the cache on a separate volume from the archive, so each needs only its own share |
 | `oc_mirror_min_free_gb` | `0` | Total free GiB the run needs; checked once, before the first pass that runs (0 = only log free space). Later passes just log free space, since it shrinks as passes finish |
 | `oc_mirror_additional_images_exclude_regex` | `""` | Skip additional images matching the regex, e.g. `cuda\|rocm` when there are no GPUs |
 

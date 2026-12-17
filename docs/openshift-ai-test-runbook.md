@@ -41,7 +41,7 @@ distributed training and GPUs need extra operators/storage and are out of scope 
       cache for `rhods-operator` alone (148 images) and ~662 GB with the 48
       `additionalImages`; archives need about the same again. The mirroring step now
       runs the additional images as their own pass, can put the cache on a separate
-      volume (`oc_mirror_cache_dir`), and fails early below `oc_mirror_min_free_gb`
+      volume (`oc_mirror_staging_cache_dir`), and fails early below `oc_mirror_min_free_gb`
       (set it to the total the run needs; it's checked once, before the first pass). See `stage_mirror_content`'s README
       "Disk sizing". Skipping CUDA/ROCm images (step 2) cuts the size substantially.
       The bastion registry needs space for the full content (~660 GB, less without

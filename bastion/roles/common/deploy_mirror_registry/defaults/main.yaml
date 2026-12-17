@@ -44,3 +44,7 @@ mirror_registry_ssh_key: "~/.ssh/quay_installer"
 # actual run's real /var usage is known for this customer's oc_mirror_operator_packages
 # selection — see tasks/main.yaml's disk-space check.
 bastion_min_free_disk_gb: 100
+
+# Skip the incremental-bundle check when earlier bundles were pushed into this cache by
+# automation that predates the .pushed-bundles record. See README "Incremental bundles".
+mirror_cache_has_earlier_bundles: false

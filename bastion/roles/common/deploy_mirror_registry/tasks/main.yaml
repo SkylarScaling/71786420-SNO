@@ -418,6 +418,45 @@
 # check for and reuse blobs that already exist at the destination before
 # re-uploading, so a retry mostly re-attempts only what actually failed rather than
 # redoing the whole archive.
+# An incremental bundle leaves out blobs earlier bundles carried, which must already be
+# in this host's persistent oc-mirror cache.
+- name: Check whether this bundle is incremental
+  stat:
+    path: "{{ mirror_archive_dir }}/bundle-info.json"
+  register: _bundle_info_stat
+
+- name: Read the bundle info
+  slurp:
+    src: "{{ mirror_archive_dir }}/bundle-info.json"
+  register: _bundle_info_raw
+  when: _bundle_info_stat.stat.exists
+
+- name: Check whether this cache has taken an earlier bundle
+  stat:
+    path: "{{ oc_mirror_cache_dir }}/.pushed-bundles"
+  register: _bastion_pushed_bundles
+
+- name: Fail if an incremental bundle arrives at a cache that never took an earlier one
+  fail:
+    msg:
+      - "This bundle is incremental: it leaves out {{ (_bundle_info_raw.content | b64decode | from_json).earlier_bundle_blobs }} blob(s) earlier bundles carried,"
+      - "but {{ oc_mirror_cache_dir }} has no record of an earlier push (bastion rebuilt, or cache cleared)."
+      - "Re-bundle on staging with -e oc_mirror_force_restart=true to get a full bundle."
+      - "If the earlier bundles were pushed into this cache by older automation that kept no"
+      - "record, set -e mirror_cache_has_earlier_bundles=true instead."
+  when:
+    - _bundle_info_stat.stat.exists
+    - (_bundle_info_raw.content | b64decode | from_json).incremental | bool
+    - not _bastion_pushed_bundles.stat.exists
+    - not mirror_cache_has_earlier_bundles | bool
+
+- name: Report the bundle type
+  vars:
+    _info: "{{ _bundle_info_raw.content | b64decode | from_json }}"
+  debug:
+    msg: "{{ ('Incremental bundle (' ~ _info.earlier_bundle_blobs ~ ' blob(s) expected from earlier bundles, already in the cache)') if _info.incremental | bool else 'Full bundle' }}, created {{ _info.created }}."
+  when: _bundle_info_stat.stat.exists
+
 - name: Push the synced archive into the bastion's mirror registry ("disk to mirror")
   command: >
     {{ bin_dir }}/oc-mirror --v2 --config {{ mirror_archive_dir }}/imageset-config.yaml
@@ -428,6 +467,14 @@
   until: _mirror_disk_push.rc == 0
   retries: 3
   delay: 30
+  failed_when: false
+
+- name: Record the pushed bundle
+  shell: |
+    set -e
+    touch "{{ mirror_archive_dir }}/.disk-to-mirror-complete"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) {{ (_bundle_info_raw.content | b64decode | from_json).created if _bundle_info_stat.stat.exists else 'untagged-bundle' }}" >> "{{ oc_mirror_cache_dir }}/.pushed-bundles"
+  when: _mirror_disk_push.rc == 0
 
 # oc-mirror itself already points at the right file on failure ("Please review
 # .../working-dir/logs/mirroring_errors_*.txt") but that guidance is buried at the
@@ -436,7 +483,7 @@
 # applied to stage_mirror_content's "mirror to disk" failure handling.
 - name: Collect likely-relevant error lines from oc-mirror's own mirroring-errors log
   shell: >
-    tail -n 40 {{ mirror_archive_dir }}/working-dir/logs/mirroring_errors_*.txt 2>/dev/null
+    tail -n 40 "$(ls -t {{ mirror_archive_dir }}/working-dir/logs/mirroring_errors_*.txt 2>/dev/null | head -n 1)" 2>/dev/null
   register: _mirror_disk_push_error_lines
   changed_when: false
   failed_when: false
@@ -446,7 +493,7 @@
   fail:
     msg: |-
       oc-mirror "disk to mirror" push failed after {{ _mirror_disk_push.attempts | default(1) }} attempt(s) (rc={{ _mirror_disk_push.rc }}).
-      Tail of {{ mirror_archive_dir }}/working-dir/logs/mirroring_errors_*.txt:
+      Tail of the newest {{ mirror_archive_dir }}/working-dir/logs/mirroring_errors_*.txt:
       {{ _mirror_disk_push_error_lines.stdout | default('') | trim | default('(none found — inspect that directory directly)', true) }}
       Repeated "received unexpected HTTP status: 500 Internal Server Error" from the
       registry's bearer-token endpoint, especially spread across the run rather than

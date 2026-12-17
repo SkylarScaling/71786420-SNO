@@ -158,10 +158,29 @@ succeeded; operator images, pushed later with heavier shared-layer dedup traffic
 "trying to reuse blob", took the hit). Retrying is safe regardless of root cause,
 since oc-mirror/containers-image check for and reuse blobs that already exist at the
 destination before re-uploading, so a retry mostly re-attempts only what actually
-failed. On final failure after retries, the task greps `{{ mirror_archive_dir
+failed. On final failure after retries, the task tails the newest `{{ mirror_archive_dir
 }}/working-dir/logs/mirroring_errors_*.txt` (the exact file oc-mirror's own output
 already points at, but buried at the bottom of a potentially huge stdout dump) and
-surfaces the tail directly in the failure message.
+surfaces it directly in the failure message. (Until 2026-12-17 the push task had no
+`failed_when`, so the play stopped at the last retry and this message never
+appeared. It also tailed every error file from earlier pushes, not just the newest.)
+
+### Incremental bundles
+
+After the first bundle, staging bundles carry only what's new (see
+`stage_mirror_content`'s README, "Incremental bundles"). The push still uses the full
+`imageset-config.yaml`, so every earlier bundle's content has to already be in this
+host's `oc_mirror_cache_dir`. After each successful push, this role:
+- touches `{{ mirror_archive_dir }}/.disk-to-mirror-complete`, which
+  `unpack_bastion_bundle` checks before replacing the archive;
+- appends a line to `{{ oc_mirror_cache_dir }}/.pushed-bundles`.
+
+Before pushing, it reads `bundle-info.json` from the archive. If the bundle is
+incremental and `.pushed-bundles` doesn't exist, meaning the bastion was rebuilt or
+the cache cleared, it fails and tells you to re-bundle on staging with
+`-e oc_mirror_force_restart=true`. A bastion whose earlier bundles were pushed by
+older automation has no record yet. On that bastion's first incremental bundle, set
+`-e mirror_cache_has_earlier_bundles=true` once.
 
 **Root cause confirmed, on the customer's own bastion: `/var` was at 100%
 utilization, not memory/CPU as first suspected.** Podman's default storage root

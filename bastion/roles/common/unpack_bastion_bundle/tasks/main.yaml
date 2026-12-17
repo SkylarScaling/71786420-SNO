@@ -119,6 +119,54 @@
     path: "{{ bastion_bundle_dir }}/mirror-content"
   register: _bundle_mirror_content_stat
 
+# Every bundle numbers its tars from mirror_000001.tar, so a smaller new bundle would
+# leave the previous bundle's higher-numbered tars behind for disk-to-mirror to
+# extract again. Clear them first, but only once their content was pushed.
+- name: Check for the previous bundle's archive in place
+  block:
+    - name: Find the previous bundle's archive tars
+      find:
+        paths: "{{ mirror_archive_dir }}"
+        patterns: "mirror_*.tar"
+      register: _previous_archive_tars
+
+    - name: Check whether the previous bundle was pushed and was a tagged bundle
+      stat:
+        path: "{{ mirror_archive_dir }}/{{ item }}"
+      loop:
+        - .disk-to-mirror-complete
+        - bundle-info.json
+      register: _previous_archive_markers
+
+    - name: Fail if the previous bundle was never pushed to the mirror registry
+      fail:
+        msg:
+          - "{{ mirror_archive_dir }} still holds a bundle that was never pushed to the mirror registry."
+          - "The new bundle may be incremental and depend on it. Run the disk-to-mirror step"
+          - "(deploy_mirror_registry) on the old bundle first, or re-bundle on staging with"
+          - "-e oc_mirror_force_restart=true and set -e mirror_archive_replace_unpushed=true here."
+      when:
+        - _previous_archive_tars.matched > 0
+        - not _previous_archive_markers.results[0].stat.exists
+        - _previous_archive_markers.results[1].stat.exists
+        - not mirror_archive_replace_unpushed | bool
+
+    - name: Remove the previous bundle's archive tars and markers
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ _previous_archive_tars.files | map(attribute='path') | list
+           + [mirror_archive_dir ~ '/.disk-to-mirror-complete', mirror_archive_dir ~ '/bundle-info.json'] }}
+      loop_control:
+        label: "{{ item | basename }}"
+
+    - name: Report the cleared archive
+      debug:
+        msg: "Removed {{ _previous_archive_tars.matched }} archive tar(s) from the previous bundle before copying in the new one."
+      when: _previous_archive_tars.matched > 0
+  when: _bundle_mirror_content_stat.stat.exists
+
 # rsync, not copy: the archive is tens of GB, and rsync resumes a partial copy cheaply
 # instead of re-hashing the whole tree.
 - name: Copy the bundled mirror content into place

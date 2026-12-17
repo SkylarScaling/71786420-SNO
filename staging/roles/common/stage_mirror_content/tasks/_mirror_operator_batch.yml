@@ -11,7 +11,7 @@
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_cache_dir }}
+    --cache-dir {{ oc_mirror_staging_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"

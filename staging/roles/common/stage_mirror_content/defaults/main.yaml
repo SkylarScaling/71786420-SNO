@@ -56,7 +56,7 @@ oc_mirror_operator_batch_size: 5
 
 # oc-mirror's blob cache. Can point at a different volume than the archive (under
 # oc_mirror_workspace) so each needs only its own share of disk.
-oc_mirror_cache_dir: "{{ oc_mirror_workspace }}/cache"
+oc_mirror_staging_cache_dir: "{{ oc_mirror_workspace }}/cache"
 
 # Finished archive tars are parked here between passes (oc-mirror replaces the tars in
 # the archive dir on every run); keep it on the same filesystem as the archive.

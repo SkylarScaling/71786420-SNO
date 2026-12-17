@@ -32,3 +32,7 @@ app_content_dir: /opt/app-content
 # role's cache handoff and deploy_mirror_registry's --cache-dir on the same path.
 mirror_registry_install_dir: /opt/mirror-registry
 oc_mirror_cache_dir: "{{ mirror_registry_install_dir }}/oc-mirror-cache"
+
+# Replace a previous bundle that was never pushed to the mirror registry. Only safe when
+# the new bundle is a full one (staging -e oc_mirror_force_restart=true).
+mirror_archive_replace_unpushed: false

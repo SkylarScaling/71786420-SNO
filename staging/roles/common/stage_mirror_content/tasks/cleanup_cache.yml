@@ -22,7 +22,7 @@
   when: not item.stat.exists or item.stat.size == 0
 
 - name: Measure the cache and cache handoff
-  shell: "du -sch {{ oc_mirror_cache_dir }} {{ release_cache_handoff_dir }} 2>/dev/null | tail -n 1 | cut -f1"
+  shell: "du -sch {{ oc_mirror_staging_cache_dir }} {{ release_cache_handoff_dir }} 2>/dev/null | tail -n 1 | cut -f1"
   register: _cache_size
   changed_when: false
 
@@ -31,7 +31,7 @@
     path: "{{ item }}"
     state: absent
   loop:
-    - "{{ oc_mirror_cache_dir }}"
+    - "{{ oc_mirror_staging_cache_dir }}"
     - "{{ release_cache_handoff_dir }}"
 
 - name: "COMPLETED cache cleanup"

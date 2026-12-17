@@ -67,6 +67,10 @@
       - mirror_installers_dir
       - bastion_rpm_resolve_installroot
       - oc_mirror_workspace
+      - oc_mirror_staging_cache_dir
+      - oc_mirror_archive_parts_dir
+      - oc_mirror_bundled_history_file
+      - release_cache_handoff_dir
       - bastion_bundle_export_dir
       - staging_root_dir
       - app_content_dir

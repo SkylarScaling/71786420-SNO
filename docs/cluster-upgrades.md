@@ -48,6 +48,9 @@ the bastion, then trigger the actual upgrade.
    Refresh bundles are incremental — they carry only content no earlier packaged
    bundle did — so apply every bundle, in order. If one was skipped or the bastion
    was rebuilt, re-stage with `-e oc_mirror_force_restart=true` for a full bundle.
+   The bastion checks this. `mirror-refresh.yaml` stops if an incremental bundle
+   arrives at a cache with no record of an earlier push, or if the previous bundle
+   was never pushed.
 
 ### 1b. Back up before upgrading
 

@@ -153,6 +153,13 @@
     state: directory
     mode: '0700'
 
+- name: Warn that oc_mirror_cache_dir no longer sets the staging cache
+  debug:
+    msg:
+      - "WARNING: oc_mirror_cache_dir is set, but on staging it was renamed to oc_mirror_staging_cache_dir."
+      - "This run caches in {{ oc_mirror_staging_cache_dir }}. oc_mirror_cache_dir now only sets the bastion's cache."
+  when: oc_mirror_cache_dir is defined
+
 - name: Render the oc-mirror ImageSetConfiguration
   template:
     src: imageset-config.yaml.j2
@@ -274,7 +281,7 @@
 # before surfacing the failure to the operator.
 - name: Scan the mirrored archive for any repository with missing blobs
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }} {{ oc_mirror_archive_parts_dir }}/.history-baseline"
   register: _archive_gap_scan_1
@@ -311,7 +318,7 @@
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_cache_dir }}
+    --cache-dir {{ oc_mirror_staging_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"
@@ -334,7 +341,7 @@
 
 - name: Re-scan the archive after the self-heal retry
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
   command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }} {{ oc_mirror_archive_parts_dir }}/.history-baseline"
   register: _archive_gap_scan_2
@@ -363,7 +370,7 @@
 
 - name: Build the cache handoff for the bastion's disk-to-mirror step
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _handoff_v2_dir: "{{ release_cache_handoff_dir }}/.oc-mirror/.cache/docker/registry/v2"
   command: >-
     python3 {{ role_path }}/files/build_cache_handoff.py
@@ -400,6 +407,15 @@
       stage_mirror_content once connectivity/availability is confirmed for the
       repos listed above.
   when: (_cache_handoff_result.stdout | from_json).unrecoverable | length > 0
+
+# Tells the bastion whether this bundle relies on content earlier bundles carried.
+- name: Record whether this bundle is incremental
+  copy:
+    content: "{{ {'incremental': (_baseline_blobs | int) > 0, 'earlier_bundle_blobs': _baseline_blobs | int, 'created': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}\n"
+    dest: "{{ oc_mirror_workspace }}/archive/bundle-info.json"
+    mode: '0644'
+  vars:
+    _baseline_blobs: "{{ _run_state.stdout.split()[1] }}"
 
 # The bundle content is complete — the next run starts over (incrementally).
 - name: Clear the completed-pass record and earlier-bundle baseline
