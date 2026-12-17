@@ -33,6 +33,41 @@
     label: "poll {{ _poll_iteration }}"
   when: not _stage_mirror_status.finished
 
+# A collection error (e.g. a package or channel missing from a catalog) is printed only
+# to oc-mirror's console, not its log file, and no tar is written. Every successful
+# run writes a tar, even with nothing new, so no tar means the pass failed.
+- name: "Check that {{ _batch_label }} wrote an archive tar"
+  find:
+    paths: "{{ oc_mirror_workspace }}/archive"
+    patterns: "mirror_*.tar"
+  register: _pass_tars
+
+- name: Keep oc-mirror's console output for error reporting
+  set_fact:
+    _pass_console: >-
+      {{ ((_stage_mirror_status.stdout | default('')) ~ _lf ~ (_stage_mirror_status.stderr | default('')))
+         | regex_replace(_ansi, '') }}
+  vars:
+    _lf: "\n"
+    _ansi: "\x1b\\[[0-9;]*m"
+
+- name: "FAILED {{ _batch_label }}: oc-mirror stopped without writing an archive"
+  fail:
+    msg: |-
+      oc-mirror exited (rc={{ _stage_mirror_status.rc | default('unknown') }}) for {{ _batch_label }}
+      without writing a mirror_*.tar, so nothing from this pass was archived and it is
+      not recorded as completed. Fix the cause and rerun; completed passes are skipped.
+      oc-mirror console errors:
+      {{ (_pass_console.splitlines() | select('search', 'ERROR') | list | join(_lf)) | default('(none printed)', true) }}
+      Last console lines:
+      {{ _pass_console.splitlines()[-10:] | join(_lf) }}
+      A common cause is a package or channel this batch pins that the catalog doesn't
+      have — check with: oc-mirror list operators --catalog <index>:v<x.y> --package <name>
+      This pass's config: {{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml
+  vars:
+    _lf: "\n"
+  when: _pass_tars.matched == 0
+
 - name: "Collect likely-relevant error lines from {{ _batch_label }}'s oc-mirror logs"
   shell: >
     grep -rihE "error|not found|invalid|failed|unauthorized" {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log 2>/dev/null | tail -n 30
@@ -67,8 +102,11 @@
       but wrote no mirroring_errors_*.txt content under
       {{ oc_mirror_workspace }}/archive/working-dir/ — per Red Hat KB
       7062641/OCPBUGS-49880, oc-mirror v2's exit code alone isn't a reliable signal.
-      Continuing; the archive-gap scan after all batches complete is the real check
-      for whether this mirror is actually usable.
+      It did write an archive tar, so continuing; the archive-gap scan after all passes
+      is the real check. Console errors, if any:
+      {{ (_pass_console.splitlines() | select('search', 'ERROR') | list | join(_lf)) | default('(none printed)', true) }}
+  vars:
+    _lf: "\n"
   when:
     - _stage_mirror_status.rc | default(0) != 0
     - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) == 0
@@ -78,7 +116,7 @@
     msg: |-
       oc-mirror reported real failures for {{ _batch_label }}
       (mirroring_errors_*.txt under {{ oc_mirror_workspace }}/archive/working-dir/):
-      {{ (_stage_mirror_error_file_contents.results | map(attribute='content') | map('b64decode') | join('\n---\n')) }}
+      {{ (_stage_mirror_error_file_contents.results | map(attribute='content') | map('b64decode') | join(_lf ~ '---' ~ _lf)) }}
       Likely-relevant lines from {{ oc_mirror_workspace }}/archive/working-dir/logs/*.log:
       {{ _stage_mirror_error_lines.stdout | default('') | trim | default('(none matched)', true) }}
       A common cause: an operator package/channel pinned in oc_mirror_operator_packages
@@ -86,6 +124,8 @@
       in the current catalog — see that file's comments and this role's README
       ("Updating a mirrored operator's channel") for the two places a channel bump
       needs to land together.
+  vars:
+    _lf: "\n"
   when:
     - _stage_mirror_status.rc | default(0) != 0
     - (_stage_mirror_error_file_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('trim') | select('ne', '') | list | length) > 0
@@ -98,7 +138,7 @@
   debug:
     msg: >-
       {{ _batch_label }} finished; archive saved as
-      {{ _stash_result.stdout_lines | join(', ') | default('(no new content — oc-mirror had already archived everything in this pass)', true) }}.
+      {{ _stash_result.stdout_lines | join(', ') }}.
       Recorded as completed, so a rerun after a later failure will skip it.
 
 # Record it so a rerun after a failure skips this pass (cleared by main.yaml at the end).

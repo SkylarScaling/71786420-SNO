@@ -473,7 +473,8 @@ Each run prints its state so reruns are easy to follow:
 
 - `FRESH run` or `RESUMING an interrupted run`, and whether the bundle is incremental.
 - `RESUMED: skipping <pass>` for passes an earlier run finished; `COMPLETED <pass>`
-  with the saved tar name and size for each pass that ran.
+  with the saved tar name and size for each pass that ran; `FAILED <pass>` with
+  oc-mirror's console errors when a pass wrote no archive.
 - `COMPLETED all mirror passes`, then the archive-gap scan and cache handoff results
   (repos checked, gaps, blobs linked/skipped).
 - `COMPLETED stage_mirror_content`, then `COMPLETED bundle record` after packaging and
@@ -492,6 +493,17 @@ because oc-mirror archives only what its history hasn't recorded (e.g. 42 GB, th
 3.1 GB). Set `oc_mirror_force_restart: true` to discard the saved passes,
 `archive/working-dir/.history` and the bundled-history record, so everything is
 archived again from the cache.
+
+## A pass that writes no archive fails the run
+
+If oc-mirror can't resolve the configuration — typically a package or channel a batch
+pins that the catalog doesn't have — it stops after collecting the catalogs, prints the
+error only to its console (not to `working-dir/logs/oc-mirror-*.log`), exits nonzero
+(4 in testing) and writes no tar. Such a log ends with `mirror time` and `Goodbye` and
+no `Results` or `Preparing the tarball` lines. Every successful run writes a tar, even
+when nothing is new, so a pass without one now fails with oc-mirror's console errors in
+the message and isn't recorded as completed; fix the cause and rerun to resume.
+Earlier, it was logged as a warning and the run carried on without that batch.
 
 ## `cluster-resources` is empty after mirror-to-disk
 
