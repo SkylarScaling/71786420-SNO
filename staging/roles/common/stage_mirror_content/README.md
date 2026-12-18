@@ -403,7 +403,12 @@ the first batch pulls the platform release channel (`imageset-config.yaml.j2`'s
 `_imageset_include_platform`) — that's one-time content, not per-batch.
 `oc_mirror_additional_images` get their own final pass, after the operator batches, so
 a large image list doesn't add to the first batch's footprint and a failure there
-doesn't redo the operator work. Batches are per operator **package**: a single large
+doesn't redo the operator work. The exception is a single operator batch (all
+packages fit in `oc_mirror_operator_batch_size`, or `oc_mirror_operator_packages` is
+empty). Then the additional images go into that same pass, so the run produces one
+archive tar, labelled `operator batch 1 + additional images (pass 1/1)`. In that case
+a change to the additional-image list re-runs the whole pass on resume, operators
+included. Batches are per operator **package**: a single large
 operator (e.g. `rhods-operator`, ~148 images / ~390 GB) is never split.
 
 The archive-gap scan/self-heal retry and the cache handoff (below) still run once,

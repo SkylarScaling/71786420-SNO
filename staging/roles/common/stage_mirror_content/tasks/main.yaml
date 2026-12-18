@@ -183,18 +183,20 @@
 # oc_mirror_operator_packages ("mirror everything" mode) isn't batched.
 - name: Split operators into fixed-size batches
   set_fact:
-    _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
+    _oc_mirror_operator_batches: "{{ oc_mirror_operator_packages | batch(oc_mirror_operator_batch_size | int) | map('list') | list if oc_mirror_operator_packages else [[]] }}"
 
-# The platform release rides with the first operator batch; additional images get
-# their own final pass. All passes write into the same cache/archive.
+# The platform release rides with the first operator batch. Additional images get their
+# own final pass, or join the operators when there's only one batch.
 - name: Build the list of mirror passes
   set_fact:
     _oc_mirror_passes: >-
       {%- set ns = namespace(p=[]) -%}
+      {%- set _has_additional = oc_mirror_additional_images_effective | length > 0 -%}
+      {%- set _single = _oc_mirror_operator_batches | length == 1 -%}
       {%- for b in _oc_mirror_operator_batches -%}
-      {%- set _ = ns.p.append({'packages': b, 'operators': true, 'platform': loop.first, 'additional': false}) -%}
+      {%- set _ = ns.p.append({'packages': b, 'operators': true, 'platform': loop.first, 'additional': _single and _has_additional}) -%}
       {%- endfor -%}
-      {%- if oc_mirror_additional_images_effective | length > 0 -%}
+      {%- if _has_additional and not _single -%}
       {%- set _ = ns.p.append({'packages': [], 'operators': false, 'platform': false, 'additional': true}) -%}
       {%- endif -%}
       {{ ns.p }}
@@ -256,7 +258,7 @@
     index_var: _pass_index
     label: "pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }}"
   vars:
-    _batch_label: "{{ 'additional images' if _pass.additional else 'operator batch ' ~ (_pass_index + 1) }} (pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }})"
+    _batch_label: "{{ ('operator batch ' ~ (_pass_index + 1) ~ (' + additional images' if _pass.additional else '')) if _pass.operators else 'additional images' }} (pass {{ _pass_index + 1 }}/{{ _oc_mirror_passes | length }})"
 
 - name: Put every pass's archive tar back into the archive directory
   include_tasks: _restore_archive_tars.yml

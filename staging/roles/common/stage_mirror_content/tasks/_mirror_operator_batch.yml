@@ -1,5 +1,5 @@
 ---
-# Runs one pass (an operator batch, or the additional images) — included by
+# Runs one pass (an operator batch, the additional images, or both) — included by
 # _mirror_pass.yml once its config is rendered and it's known not to be done yet. Not
 # meant to run standalone. See README "Batched mirroring".
 

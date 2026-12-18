@@ -227,7 +227,7 @@ separate, customer-owned process.
 mirroring many operators in a single invocation needs disk headroom proportional to
 the whole batch's combined size at once, while the same content mirrored a few
 operators at a time stays within the same disk limit. Additional images are mirrored
-in their own final pass, the cache can live on a separate volume
+in their own final pass (or in the same pass, when there's only one operator batch), the cache can live on a separate volume
 (`oc_mirror_staging_cache_dir`), and `oc_mirror_min_free_gb` fails the run early on low disk.
 Each pass's archive tar is set aside and restored after the last pass (finished passes are recorded so a failed run resumes), because
 oc-mirror replaces the tars on every run. Batching is per operator package and cache plus archive both stay on disk, so size
