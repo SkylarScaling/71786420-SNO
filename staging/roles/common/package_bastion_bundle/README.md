@@ -4,7 +4,7 @@
 
 Packages everything the bastion needs (mirrored content, install binaries, the
 `bastion/` automation tree, and per-environment vars from `inventory.yaml`) into one
-`tar.gz` for the bastion to unpack and run against.
+`tar` for the bastion to unpack and run against.
 
 ### To use this correctly:
 
@@ -17,7 +17,7 @@ Packages everything the bastion needs (mirrored content, install binaries, the
   `inventory.yaml` expecting it to apply on the bastion — these resolve
   independently per host and are blocked from propagating. For a bastion-specific
   override, pass it as `-e` on the bastion's own `ansible-playbook` invocation.
-- Don't delete the generated `tar.gz`/`.sha256` until *after* the bastion's
+- Don't delete the generated `tar`/`.sha256` until *after* the bastion's
   `provision-sno.yaml` run completes.
 - If `staging/` and `bastion/` aren't sibling checkouts, set `bastion_tree_dir`
   explicitly.
@@ -38,7 +38,7 @@ oc-mirror cache handoff `stage_mirror_content` built for release-component image
 automation tree (playbooks + roles), a flattened resolved-vars file generated from
 `staging/inventory/inventory.yaml`, and a copy of the operator's own SSH private key
 (as `relay-key`) for the bastion's own return-trip pushes — see
-`unpack_bastion_bundle`'s README for why that last one exists. One `tar.gz`,
+`unpack_bastion_bundle`'s README for why that last one exists. One `tar`,
 physically carried to the bastion by default.
 
 **Does not include `sync_bastion_rpms`'s output** (the bastion's own OS-level RPM
@@ -58,9 +58,9 @@ is no separate "first get the code onto the bastion" step.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `bastion_transfer_method` | `media` | `media` (default) just produces the tar.gz and prints manual-transfer instructions. `rsync` (opt-in) also pushes it directly to `bastion_transfer_host`. |
-| `bastion_bundle_export_dir` | `/tmp/staging-export` | Where the tar.gz (and its staging-root scratch dir) is assembled. |
-| `bastion_bundle_name` | `sno-bastion-bundle-{{ cluster_name }}.tar.gz` | |
+| `bastion_transfer_method` | `media` | `media` (default) just produces the tar and prints manual-transfer instructions. `rsync` (opt-in) also pushes it directly to `bastion_transfer_host`. |
+| `bastion_bundle_export_dir` | `/tmp/staging-export` | Where the tar (and its staging-root scratch dir) is assembled. |
+| `bastion_bundle_name` | `sno-bastion-bundle-{{ cluster_name }}.tar` | |
 | `bastion_tree_dir` | `{{ playbook_dir }}/../../bastion` | The sibling `bastion/` checkout to bundle. Override if staging/ and bastion/ aren't siblings. |
 | `release_cache_handoff_dir` | `{{ oc_mirror_workspace }}/release-cache-handoff` | Same variable name (and default) as `stage_mirror_content`'s — must match since that's how this role's input reaches that role's output. |
 | `bastion_transfer_host`/`bastion_transfer_user`/`bastion_transfer_ssh_key`/`bastion_transfer_dest_dir` | unset / `root` / `{{ ssh_private_key }}` / `/root` | Only used when `bastion_transfer_method: rsync`. |
@@ -126,9 +126,9 @@ across a mount boundary or against root-owned files — see the comment above th
 `bastion/` tree copy task), not `ansible.posix.synchronize`/rsync. Confirmed live: a
 real run's mirrored content was ~100GiB, and a second *physical* rsync copy of that
 into `bundle-root`, on top of `stage_mirror_content`'s own `oc_mirror_workspace`,
-exhausted a 250GB root volume before the final tar.gz was even written ("No space
+exhausted a 250GB root volume before the final tar was even written ("No space
 left on device" mid-archive). Hardlinking costs ~0 extra disk for this read-only,
-never-modified-in-place content, leaving the final tar.gz as the only genuinely new
+never-modified-in-place content, leaving the final tar as the only genuinely new
 data written during packaging — see `stage_mirror_content`'s
 `oc_mirror_cleanup_cache_after_stage` (where it exists) for the other half of this
 fix, freeing the oc-mirror cache this role never reads.
@@ -146,6 +146,31 @@ to avoid a "full copy." `cp` has no `--exclude`, so the mirror-content copy remo
 `deploy_mirror_registry`'s "disk to mirror" push) as a separate task right after,
 instead.
 
+## Why the bundle isn't compressed
+
+The bundle was a `.tar.gz` until 2026-12-18. Now it's a plain `.tar`, built with GNU
+`tar -cf` instead of Ansible's `archive` module. Almost all of it is
+`mirror_*.tar` files whose image layers are already gzip-compressed, so gzip only
+shrank a real ~190G bundle to 185G, about 3%. Meanwhile, `archive` compresses with
+Python's gzip on a single core, and that was most of an ~80-minute packaging run.
+Writing a plain tar runs at roughly disk speed, and extraction on the bastion no
+longer has to decompress 185G on one core either.
+
+Disk usage is the same: the bundle is still a full copy of its contents next to
+`bundle-root`. Integrity checking doesn't change either, because the sha256 below
+covers the whole file.
+
+- **Extracting:** `tar -xf` on the bastion. GNU tar detects compression on its own,
+  so the same command still extracts an older `.tar.gz` bundle.
+- **Leftover old bundle:** if `export/` still holds a bundle and checksum under the
+  old `.tar.gz` name, packaging deletes them first, so the two don't sit side by
+  side.
+- **Bundle name override:** if `bastion_bundle_name` is set in the inventory, it
+  should end in `.tar`. A `.tar.gz` name would label an uncompressed file as
+  compressed, and `tar -xzf` would refuse it.
+
+The RPM, restore and backup bundles are small and stay `.tar.gz`.
+
 ## Why this is simpler than the old `sync_mirror_to_bastion` role
 
 That role had to run a raw `rsync` command with `delegate_to: inventory_hostname`
@@ -157,18 +182,18 @@ no polling loop needed, since this host is the only one doing anything.
 
 ## Checksum verification
 
-A `.sha256` file is written alongside the tar.gz (`sha256sum`, computed with `chdir`
+A `.sha256` file is written alongside the tar (`sha256sum`, computed with `chdir`
 so it records just the bare filename, not an absolute path) and carried to the
-bastion the same way the tar.gz itself is — physically, for `media`, or pushed
+bastion the same way the tar itself is — physically, for `media`, or pushed
 alongside it for `rsync`. This exists because a tens-of-GB transfer over physical
-media or an imperfect rsync link has no integrity check of its own: `tar -xzf` on a
+media or an imperfect rsync link has no integrity check of its own: `tar -xf` on a
 truncated or corrupted archive can fail loudly, but can also partially succeed with
 silently wrong content depending on where the damage lands.
-`unpack_bastion_bundle` verifies the tar.gz against this checksum automatically,
+`unpack_bastion_bundle` verifies the tar against this checksum automatically,
 before trusting anything extracted from it — see that role's README. For this to
-work, don't delete the tar.gz (or its `.sha256`) until *after* the bastion's
+work, don't delete the tar (or its `.sha256`) until *after* the bastion's
 `provision-sno.yaml` run completes — the report messages below already say this,
-but it matters more now that the checksum needs to still be alongside the tar.gz
+but it matters more now that the checksum needs to still be alongside the tar
 when that playbook starts, not just at copy time.
 
 ## Known gap

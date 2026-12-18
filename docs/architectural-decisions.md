@@ -19,7 +19,7 @@ install path.
    ("mirror to disk") — `staging/roles/common/stage_mirror_content`. No registry
    runs on this host; it just produces a portable archive.
 2. **Package** that archive, the install-time binaries, and the entire `bastion/`
-   automation tree into one `tar.gz` — `staging/roles/common/package_bastion_bundle`.
+   automation tree into one `tar` — `staging/roles/common/package_bastion_bundle`.
    Physical media is the default transfer; an rsync push to the bastion is an
    explicit opt-in (`bastion_transfer_method: rsync`), for the case where a
    temporary network path genuinely exists. There is no assumption of a live network

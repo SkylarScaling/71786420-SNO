@@ -3,7 +3,7 @@
 Runs directly on the internet-connected staging host (`hosts: localhost` everywhere
 in this tree). Produces the one artifact the bastion needs: mirrored release/operator
 content, the install-time binaries, the entire `bastion/` tree, and resolved
-per-environment config, all packaged into a single `tar.gz`.
+per-environment config, all packaged into a single uncompressed `tar`.
 
 ## Credentials
 
@@ -69,5 +69,5 @@ ansible-playbook receive-backup.yaml -i ../inventory/inventory.yaml
 
 After `full-staging-setup.yaml`/`stage-and-package.yaml` completes, physically copy
 (or rsync, if `bastion_transfer_method: rsync`) the resulting
-`sno-bastion-bundle-<cluster_name>.tar.gz` to the bastion, extract it into an empty
+`sno-bastion-bundle-<cluster_name>.tar` to the bastion, extract it into an empty
 working directory there, and continue with `bastion/README.md`.

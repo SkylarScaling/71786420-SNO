@@ -1,7 +1,7 @@
 # bastion/
 
 Runs directly on the bastion (`hosts: localhost` everywhere in this tree), once the
-staging-produced `tar.gz` bundle has been physically copied (or rsynced) over and
+staging-produced `tar` bundle has been physically copied (or rsynced) over and
 extracted into an empty working directory here (so this `bastion/` directory sits
 alongside the bundle's `mirror-content/`, `mirror-installers/`, and
 `bastion-resolved-vars.yaml`). `provision-sno.yaml`'s first task,

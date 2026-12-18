@@ -7,10 +7,10 @@ bundle and loads its vars into the current run.
 
 ### To use this correctly:
 
-- Extract the staging-produced `tar.gz` into `bastion_bundle_dir` (`~/sno-deploy` by
+- Extract the staging-produced `tar` into `bastion_bundle_dir` (`~/sno-deploy` by
   default) before running `provision-sno.yaml` — this role fails fast with guidance
   if it isn't there.
-- Don't delete the `tar.gz`/`.sha256` before this role runs — it verifies the
+- Don't delete the `tar`/`.sha256` before this role runs — it verifies the
   checksum automatically if both are present.
 - Set `debug_vars: true` (inventory.yaml) to print key resolved vars right after
   they're loaded, to confirm what the bastion actually believes its own config to be
@@ -57,18 +57,18 @@ that role's README and staging's `package_bastion_rpms_bundle`.
 
 ## Checksum verification before trusting the extracted bundle
 
-Before doing anything else, this role checks for the still-present tar.gz at
+Before doing anything else, this role checks for the still-present tar at
 `bastion_bundle_tarball_path` (default `~/{{ bastion_bundle_name }}`) and, if found,
 its adjacent `.sha256` file (written by `package_bastion_bundle` and carried over
-the same way the tar.gz was) — verified with `sha256sum -c`, which fails loudly on
-its own if the tar.gz doesn't match. This exists because physical-media and rsync
-transfers of a tens-of-GB file have no integrity check of their own: `tar -xzf` can
+the same way the tar was) — verified with `sha256sum -c`, which fails loudly on
+its own if the tar doesn't match. This exists because physical-media and rsync
+transfers of a tens-of-GB file have no integrity check of their own: `tar -xf` can
 partially succeed on a truncated or corrupted archive without erroring, so getting
 this far (`bastion-resolved-vars.yaml` readable) doesn't by itself confirm the
 content inside is intact. Both checks are stat-gated and skip cleanly — not an
-error — if the tar.gz was already deleted (e.g. a prior successful run) or no
+error — if the tar was already deleted (e.g. a prior successful run) or no
 `.sha256` shipped alongside it; set `bastion_bundle_tarball_path: ''` to skip this
-explicitly. For this to actually catch anything, don't delete the tar.gz until
+explicitly. For this to actually catch anything, don't delete the tar until
 *after* `provision-sno.yaml` completes successfully — see
 `package_bastion_bundle`'s README.
 
@@ -132,10 +132,10 @@ neither file and is just removed.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `bastion_bundle_dir` | `~/sno-deploy` | Where the staging-produced tar.gz was extracted on this host. Must contain `bastion-resolved-vars.yaml`, `mirror-content/`, and `mirror-installers/` at its root. `release-cache/`/`relay-key` are also expected but not fatal if missing. |
+| `bastion_bundle_dir` | `~/sno-deploy` | Where the staging-produced tar was extracted on this host. Must contain `bastion-resolved-vars.yaml`, `mirror-content/`, and `mirror-installers/` at its root. `release-cache/`/`relay-key` are also expected but not fatal if missing. |
 | `bin_dir` | `~/.local/bin` | Same convention used by every other role in this repo that manages its own binaries. |
-| `bastion_bundle_name` | `sno-bastion-bundle-{{ cluster_name }}.tar.gz` | Same variable name (and default) as `package_bastion_bundle`'s own — must match so this role finds the right `.sha256` file. |
-| `bastion_bundle_tarball_path` | `~/{{ bastion_bundle_name }}` | Where the operator copied the staging-produced tar.gz before extracting it. Verified against its adjacent `.sha256` file if both are present — see "Checksum verification" above. Set to `''` to skip. |
+| `bastion_bundle_name` | `sno-bastion-bundle-{{ cluster_name }}.tar` | Same variable name (and default) as `package_bastion_bundle`'s own — must match so this role finds the right `.sha256` file. |
+| `bastion_bundle_tarball_path` | `~/{{ bastion_bundle_name }}` | Where the operator copied the staging-produced tar before extracting it. Verified against its adjacent `.sha256` file if both are present — see "Checksum verification" above. Set to `''` to skip. |
 | `mirror_archive_dir` | `/opt/mirror-content/archive` | Same variable name (and default) as `deploy_mirror_registry`'s — must match since that's how this role's output reaches that role's input. |
 | `mirror_archive_replace_unpushed` | `false` | Replace a previous bundle that was never pushed. Only safe with a full bundle — see "Replacing the previous bundle's archive". |
 | `mirror_installers_dir` | `/opt/mirror-installers` | Must match `deploy_mirror_registry`/`configure_bastion_services`'s own default. |
@@ -159,7 +159,7 @@ the bundle from scratch.
 
 ## Prerequisite
 
-Extract the tar.gz `package_bastion_bundle` produced on staging into
+Extract the tar `package_bastion_bundle` produced on staging into
 `bastion_bundle_dir` *before* running this role — this role only lays out what's
 already there, it doesn't itself handle the physical-media or rsync transfer step
 (that's staging's job).

@@ -1,10 +1,12 @@
 ---
-# media (default): build the tar.gz and print carry-to-bastion instructions. rsync
+# media (default): build the bundle tar and print carry-to-bastion instructions. rsync
 # (opt-in): also push it to bastion_transfer_host, if a temporary network path exists.
 bastion_transfer_method: media
 
 bastion_bundle_export_dir: "{{ staging_root_dir | default('/opt/staging') }}/export"
-bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar.gz"
+# Uncompressed: image layers inside are already compressed, so gzip saved ~3% at the
+# cost of most of the packaging time. See README "Why the bundle isn't compressed".
+bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar"
 
 # Same default paths stage_mirror_content populates (role defaults aren't shared
 # across roles, so duplicated rather than centralized).

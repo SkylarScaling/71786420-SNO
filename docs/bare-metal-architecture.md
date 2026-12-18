@@ -142,7 +142,7 @@ default — each side acts on itself and, optionally, pushes outward.
 See `architectural-decisions.md` §2 for full rationale. Pipeline:
 `staging/staging/roles/common/stage_mirror_content` (staging host, "mirror to disk") →
 `staging/roles/common/package_bastion_bundle` (archives content + binaries + the
-entire `bastion/` tree + resolved config into one `tar.gz`; physical media by
+entire `bastion/` tree + resolved config into one uncompressed `tar`; physical media by
 default, rsync opt-in) → `bastion/roles/common/unpack_bastion_bundle` (bastion,
 extracts the bundle) → `bastion/roles/common/deploy_mirror_registry` (bastion, "disk
 to mirror" — installs `mirror-registry`/Quay and is what `generate_install_config`'s

@@ -122,7 +122,7 @@
       siblings in this checkout.
   when: not _bastion_tree_stat.stat.exists
 
-# Staged into one directory first so the resulting tar.gz extracts with predictable
+# Staged into one directory first so the resulting tar extracts with predictable
 # top-level entries (bastion/, mirror-content/, mirror-installers/, release-cache/,
 # app-content/ (optional), relay-key, bastion-resolved-vars.yaml) regardless of each source's own path.
 - name: Ensure a clean staging-root directory for assembling the bundle contents
@@ -213,13 +213,23 @@
 - import_role:
     name: package_bastion_rpms_bundle
 
-- name: Archive the assembled bundle root into one tar.gz
-  archive:
-    path: "{{ bastion_bundle_export_dir }}/bundle-root/*"
-    dest: "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}"
-    format: gz
+# A bundle left over under the old .tar.gz name would otherwise sit next to the new one.
+- name: Remove a previous bundle and checksum still under the old .tar.gz name
+  file:
+    path: "{{ bastion_bundle_export_dir }}/{{ item }}"
+    state: absent
+  loop:
+    - "{{ bastion_bundle_name | regex_replace('\\.tar$', '.tar.gz') }}"
+    - "{{ bastion_bundle_name | regex_replace('\\.tar$', '.tar.gz') }}.sha256"
+  when: bastion_bundle_name is search('\\.tar$')
 
-# Lets the bastion detect transfer corruption before trusting the archive —
+# Uncompressed on purpose — see README "Why the bundle isn't compressed".
+- name: Archive the assembled bundle root into one tar
+  command: >-
+    tar -cf "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}"
+    -C "{{ bastion_bundle_export_dir }}/bundle-root" .
+
+# Lets the bastion detect transfer corruption before trusting the bundle —
 # unpack_bastion_bundle verifies this automatically. `chdir` so the checksum file
 # records a bare filename, matching what `sha256sum -c` expects alongside it.
 - name: Compute a sha256 checksum of the bundle for the bastion to verify after transfer
@@ -245,16 +255,16 @@
       - "Checksum: {{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}.sha256"
       - "------------------------------------------------------------------"
       - "Next: copy BOTH files to removable media (unpack_bastion_bundle verifies the"
-      - "tar.gz against the .sha256 file automatically, but only if it's present"
-      - "alongside the tar.gz), carry them to the bastion, and extract into an empty"
+      - "bundle against the .sha256 file automatically, but only if it's present"
+      - "alongside it), carry them to the bastion, and extract into an empty"
       - "working directory there:"
       - "  mkdir -p ~/sno-deploy"
-      - "  tar -xzf {{ bastion_bundle_name }} -C ~/sno-deploy"
+      - "  tar -xf {{ bastion_bundle_name }} -C ~/sno-deploy"
       - "It unpacks to bastion/, mirror-content/, mirror-installers/, release-cache/, app-content/ (if staged), relay-key, and"
       - "bastion-resolved-vars.yaml — a complete, self-sufficient checkout. Then:"
       - "  cd ~/sno-deploy/bastion/playbooks"
       - "  ansible-playbook provision-sno.yaml -i ../inventory/inventory.yaml"
-      - "Once that completes, delete the tar.gz itself (rm ~/{{ bastion_bundle_name }}) —"
+      - "Once that completes, delete the bundle itself (rm ~/{{ bastion_bundle_name }}) —"
       - "unpack_bastion_bundle already cleans up its own extracted copy, but not the"
       - "original archive, which is tens of GB and can fill the bastion's disk on repeat runs."
   when: bastion_transfer_method == 'media'
@@ -298,17 +308,17 @@
       - "=================================================================="
       - "Destination: {{ bastion_transfer_user }}@{{ bastion_transfer_host }}:{{ bastion_transfer_dest_dir }}/{{ bastion_bundle_name }}"
       - "(.sha256 checksum file pushed alongside it — unpack_bastion_bundle verifies"
-      - "the tar.gz against it automatically, but only if it's still present"
-      - "alongside the tar.gz when the playbook runs.)"
+      - "the bundle against it automatically, but only if it's still present"
+      - "alongside the bundle when the playbook runs.)"
       - "------------------------------------------------------------------"
       - "Next: SSH to the bastion, extract the bundle into an empty working"
       - "directory, and run the provision playbook:"
       - "  ssh -i {{ bastion_transfer_ssh_key }} {{ bastion_transfer_user }}@{{ bastion_transfer_host }}"
       - "  mkdir -p ~/sno-deploy"
-      - "  tar -xzf ~/{{ bastion_bundle_name }} -C ~/sno-deploy"
+      - "  tar -xf ~/{{ bastion_bundle_name }} -C ~/sno-deploy"
       - "  cd ~/sno-deploy/bastion/playbooks"
       - "  ansible-playbook provision-sno.yaml -i ../inventory/inventory.yaml"
-      - "Once that completes, delete the tar.gz itself (rm ~/{{ bastion_bundle_name }}) —"
+      - "Once that completes, delete the bundle itself (rm ~/{{ bastion_bundle_name }}) —"
       - "unpack_bastion_bundle already cleans up its own extracted copy, but not the"
       - "original archive, which is tens of GB and can fill the bastion's disk on repeat runs."
   when: bastion_transfer_method == 'rsync'

@@ -4,19 +4,19 @@
 
 # Where the staging-produced bundle (or its individually-extracted contents) lives on
 # the bastion once physically copied (or rsynced) over. Default assumes the operator
-# extracted the tar.gz into this directory already (e.g. `tar xzf
-# sno-bastion-bundle-*.tar.gz -C ~/sno-deploy`) — set this to wherever that landed.
+# extracted the bundle into this directory already (e.g. `tar -xf
+# sno-bastion-bundle-*.tar -C ~/sno-deploy`) — set this to wherever that landed.
 bastion_bundle_dir: "~/sno-deploy"
 
 bin_dir: "~/.local/bin"
 
 # Same default expression as package_bastion_bundle's own bastion_bundle_name (role
 # defaults aren't shared across roles) — must match so this role can find the same
-# tar.gz by name for the checksum verification below.
-bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar.gz"
+# bundle by name for the checksum verification below.
+bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar"
 
-# Where the staging tar.gz was copied. If it and its .sha256 are present, the checksum is
-# verified before extracting; set to '' to skip (e.g. the tar.gz was already deleted).
+# Where the staging bundle was copied. If it and its .sha256 are present, the checksum is
+# verified; set to '' to skip (e.g. the bundle was already deleted).
 bastion_bundle_tarball_path: "~/{{ bastion_bundle_name }}"
 
 # Must match deploy_mirror_registry's mirror_archive_dir (role defaults aren't shared).

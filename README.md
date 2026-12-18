@@ -12,9 +12,9 @@ trees for that reason:
 - **`staging/`** — runs directly on the internet-connected staging host (`hosts:
   localhost`). Mirrors release/operator content and the install-time binaries to
   disk, then packages everything the bastion needs — content, binaries, the entire
-  `bastion/` tree, and resolved per-environment config — into one `tar.gz`.
+  `bastion/` tree, and resolved per-environment config — into one uncompressed `tar`.
 - **`bastion/`** — runs directly on the bastion (`hosts: localhost`), once that
-  tar.gz has been physically copied there (the default) or rsynced over (opt-in —
+  tar has been physically copied there (the default) or rsynced over (opt-in —
   see `staging/roles/common/package_bastion_bundle`'s README). Installs the mirror
   registry, generates and boots the agent-based install ISO, and configures every
   Day 2 feature (storage, logging, tracing, alerting, backup/DR) against the live
@@ -74,7 +74,7 @@ staging/
     stage_mirror_content        # mirror release/operator content + binaries to disk
     sync_bastion_rpms           # mirror the bastion's own OS RPMs (reposync/resolve), run standalone or from stage_mirror_content
     stage_app_content           # run the customer's scripts to pull app images/manifests/helm charts from Harbor, tar them for the bundle
-    package_bastion_bundle      # archive content + binaries + bastion/ tree + resolved config into one tar.gz
+    package_bastion_bundle      # archive content + binaries + bastion/ tree + resolved config into one tar
     package_bastion_rpms_bundle # archive sync_bastion_rpms's output into its own, separately-shipped tar.gz
     push_backup_to_external_target  # backup-export relay, final hop
     unpack_staging_backup_bundle  # backup-export relay, receives the bastion's bundle
@@ -119,7 +119,7 @@ docs/          # architecture reference (provider-agnostic, customer-facing)
    ansible-playbook full-staging-setup.yaml -i ../inventory/inventory.yaml
    ```
 
-   This produces `<staging_root_dir>/export/sno-bastion-bundle-<cluster_name>.tar.gz` by
+   This produces `<staging_root_dir>/export/sno-bastion-bundle-<cluster_name>.tar` by
    default (`/opt/staging/export/`, physical-media transfer) — copy it to the bastion and extract it into an
    empty working directory there (e.g. `~/sno-deploy/`). To push it over the network
    instead, set `bastion_transfer_method: rsync` (and the matching

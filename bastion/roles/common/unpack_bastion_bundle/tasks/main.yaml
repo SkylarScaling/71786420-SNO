@@ -12,7 +12,7 @@
   fail:
     msg: >
       {{ bastion_bundle_dir }}/bastion-resolved-vars.yaml not found. Extract the
-      staging-produced tar.gz (sno-bastion-bundle-*.tar.gz) into
+      staging-produced bundle (sno-bastion-bundle-*.tar) into
       {{ bastion_bundle_dir }} before running this playbook — see
       package_bastion_bundle's README on the staging side.
   when: not _bundle_vars_stat.stat.exists
@@ -51,25 +51,25 @@
       mirror_registry_quay_hostname: "{{ mirror_registry_quay_hostname | default('undefined') }}"
   when: debug_vars | default(false)
 
-# A large tar.gz moved by media/rsync can extract partially without erroring, so verify
-# it against its .sha256. Skipped if the tar.gz was already deleted or has no checksum.
-- name: Check whether the staging-produced tar.gz is still present to verify
+# A large bundle moved by media/rsync can extract partially without erroring, so verify
+# it against its .sha256. Skipped if the bundle was already deleted or has no checksum.
+- name: Check whether the staging-produced bundle is still present to verify
   stat:
     path: "{{ bastion_bundle_tarball_path }}"
   register: _bastion_bundle_tarball_stat
   when: bastion_bundle_tarball_path | length > 0
 
-- name: Check whether a checksum file was shipped alongside the tar.gz
+- name: Check whether a checksum file was shipped alongside the bundle
   stat:
     path: "{{ bastion_bundle_tarball_path }}.sha256"
   register: _bastion_bundle_checksum_stat
   when: _bastion_bundle_tarball_stat.stat.exists | default(false)
 
 # sha256sum -c itself fails loudly (non-zero rc) on a mismatch, with the mismatched
-# filename in its own output — no separate fail task needed. chdir'd to the tar.gz's
+# filename in its own output — no separate fail task needed. chdir'd to the bundle's
 # own directory since the checksum file (written by package_bastion_bundle) records
 # only the bare filename, not an absolute path.
-- name: Verify the tar.gz against its shipped checksum before trusting its contents
+- name: Verify the bundle against its shipped checksum before trusting its contents
   command: "sha256sum -c {{ bastion_bundle_name }}.sha256"
   args:
     chdir: "{{ bastion_bundle_tarball_path | dirname }}"
@@ -186,7 +186,7 @@
   fail:
     msg: >
       Neither {{ bastion_bundle_dir }}/mirror-content nor {{ mirror_archive_dir }}
-      has any content. Re-extract a fresh staging-produced tar.gz into
+      has any content. Re-extract a fresh staging-produced bundle into
       {{ bastion_bundle_dir }} before running this playbook.
   when:
     - not _bundle_mirror_content_stat.stat.exists
