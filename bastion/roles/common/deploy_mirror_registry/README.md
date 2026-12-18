@@ -227,12 +227,33 @@ disk-space check below, added directly in response to this finding.
 
 ### Pre-flight disk space check
 
-Before anything else in this role runs, it checks `/var`'s free space (`df -BG
---output=avail /var`) against `bastion_min_free_disk_gb` (default `100`, an
-unconfirmed placeholder — tune it once a real run's actual `/var` usage for this
-customer's `oc_mirror_operator_packages` selection is known) and fails immediately
-with guidance if it's short, rather than discovering it ~20+ minutes into a "disk to
-mirror" push the way the confirmed incident above did.
+Before the install or push, the role checks free space on each filesystem the push
+writes to, rather than discovering a shortfall ~20+ minutes into the push the way the
+confirmed incident above did. The push copies the archive's content twice: into the
+oc-mirror cache (`oc_mirror_cache_dir`) and into Quay's storage volume, which lives
+under podman's storage root (`podman info` `GraphRoot`; `/var/lib/containers` for
+root, `~/.local/share/containers/storage` for a rootless user).
+
+| Path checked | Expected growth |
+|---|---|
+| `/var` | none (logs, temp files) |
+| podman's storage root (Quay storage) | size of the `mirror_*.tar` files in `mirror_archive_dir` |
+| `oc_mirror_cache_dir` | size of the `mirror_*.tar` files |
+
+- Paths on the same filesystem are added together, so a single-disk bastion needs
+  about twice the tar size free.
+- Each filesystem also needs `bastion_min_free_disk_gb` (default `100`) of headroom on
+  top. Quay's Postgres, logs and temp files grow during the push too.
+- Growth is zero when `.disk-to-mirror-complete` exists (this archive was already
+  pushed; `unpack_bastion_bundle` removes the marker when new tars arrive), so a
+  re-run only needs the headroom.
+- A directory that doesn't exist yet (e.g. the cache on a first run) is checked on
+  the filesystem it will be created on.
+- The tar size is an upper bound for an incremental bundle or re-push, since blobs
+  already in the cache or registry aren't stored again.
+
+On failure, the message lists each short filesystem with its free space, what it
+needs, and which paths are on it.
 
 The same `base64("user:pass")` value (already in the exact format the pull secret's
 `auth` field needs, since that's what `slurp` returns for the `.init-credentials`

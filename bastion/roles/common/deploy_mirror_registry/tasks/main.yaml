@@ -46,35 +46,65 @@
     _mirror_registry_hostname_resolved.rc != 0 or
     (_mirror_registry_hostname_resolved.stdout | trim | length == 0)
 
-# Confirmed root cause of a real customer failure (the "disk to mirror" push dying
-# partway through with "500 Internal Server Error" from the registry's bearer-token
-# endpoint — see this role's README): /var was at 100% utilization, not a memory/CPU
-# constraint as first suspected. Podman's default storage root (/var/lib/containers)
-# backs both mirror-registry's own Quay/Postgres/Redis containers and the local
-# staging podman/oc-mirror does for every blob it copies — filling it up breaks
-# container storage in ways that surface as a registry-side 500, not an obvious
-# "disk full" error. Checked up front so a future run fails in seconds instead of
-# ~20+ minutes into the push. bastion_min_free_disk_gb is a rough placeholder, not a
-# value confirmed against real mirrored-content sizes on this customer's
-# environment — tune it once a real run's actual /var usage is known.
-- name: Check available disk space on /var (backs podman's default container storage)
-  command: df -BG --output=avail /var
-  register: _var_disk_free
+# A full /var broke a real push with registry 500s instead of a disk-full error. The
+# push copies the archive into the oc-mirror cache and into Quay's storage (under
+# podman's graphRoot), so each filesystem needs that growth plus
+# bastion_min_free_disk_gb. See README "Pre-flight disk space check".
+- name: Size the archive tars the push will copy
+  find:
+    paths: "{{ mirror_archive_dir }}"
+    patterns: "mirror_*.tar"
+  register: _push_archive_tars
+
+# unpack_bastion_bundle removes this marker when it brings in new tars.
+- name: Check whether this archive was already pushed
+  stat:
+    path: "{{ mirror_archive_dir }}/.disk-to-mirror-complete"
+  register: _push_complete_marker
+
+- name: Find podman's storage root (holds the Quay storage volume)
+  command: podman info --format {{ '{{' }}.Store.GraphRoot{{ '}}' }}
+  register: _podman_graphroot
+  changed_when: false
+  failed_when: false
+
+- name: Check free space where the push writes
+  vars:
+    _growth: "{{ 0 if _push_complete_marker.stat.exists else _push_archive_tars.files | map(attribute='size') | sum }}"
+    _graphroot: "{{ _podman_graphroot.stdout | trim if _podman_graphroot.rc == 0 and _podman_graphroot.stdout | trim | length > 0 else '/var/lib/containers' }}"
+  shell: |
+    p={{ item.path | quote }}
+    while [ ! -e "$p" ]; do p=$(dirname "$p"); done
+    echo "$(df -B1 --output=target "$p" | tail -1)|$(df -B1 --output=avail "$p" | tail -1 | tr -d ' ')|{{ item.grow }}|{{ item.label }}"
+  loop:
+    - { label: "/var", path: /var, grow: 0 }
+    - { label: "container storage ({{ _graphroot }})", path: "{{ _graphroot }}", grow: "{{ _growth }}" }
+    - { label: "oc-mirror cache ({{ oc_mirror_cache_dir }})", path: "{{ oc_mirror_cache_dir }}", grow: "{{ _growth }}" }
+  register: _push_disk
   changed_when: false
 
-- name: Fail fast if /var doesn't have enough free space for mirror-registry/oc-mirror
+- name: Fail if a filesystem the push writes to is short of space
   vars:
-    _var_free_gb: "{{ _var_disk_free.stdout_lines[-1] | trim | regex_replace('G$', '') | int }}"
+    _gib: 1073741824
+    _rows: "{{ _push_disk.results | map(attribute='stdout') | map('split', '|') | list }}"
+    _short: >-
+      {%- set out = [] -%}
+      {%- for mount in _rows | map('first') | unique -%}
+        {%- set mine = _rows | selectattr('0', 'equalto', mount) | list -%}
+        {%- set need = (mine | map(attribute='2') | map('int') | sum) / _gib + bastion_min_free_disk_gb | int -%}
+        {%- set avail = (mine[0][1] | int) / _gib -%}
+        {%- if avail < need -%}
+          {%- set _ = out.append(mount ~ ': ' ~ (avail | round(0) | int) ~ 'GB free, needs about ' ~ (need | round(0, 'ceil') | int) ~ 'GB (' ~ (mine | map(attribute='3') | join(', ') ) ~ ')') -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
   fail:
     msg: >-
-      /var has only {{ _var_free_gb }}GB free, below the {{ bastion_min_free_disk_gb }}GB
-      this role expects. Podman's default storage root (/var/lib/containers) backs
-      both mirror-registry's own containers and every blob oc-mirror copies during
-      the "disk to mirror" push — confirmed on a real run: /var filling to 100% broke
-      container storage mid-push, surfacing as a registry "500 Internal Server Error"
-      rather than an obvious disk-full error. Free up space (or grow the volume
-      backing /var) before re-running.
-  when: (_var_disk_free.stdout_lines[-1] | trim | regex_replace('G$', '') | int) < bastion_min_free_disk_gb
+      {{ ['Not enough free disk for the disk-to-mirror push:'] + _short
+         + ['Needed = the archive tars (' ~ (((_push_archive_tars.files | map(attribute='size') | sum) / _gib) | round(0, 'ceil') | int)
+            ~ 'GB, copied into both the oc-mirror cache and Quay storage) + bastion_min_free_disk_gb (' ~ bastion_min_free_disk_gb ~ 'GB) headroom.',
+            'A full filesystem here surfaces as registry 500 errors mid-push, not a disk-full error. Free space or grow the volume, then re-run.'] }}
+  when: _short | length > 0
 
 # Same long-quiet-stdout risk as stage_mirror_content's "mirror to disk" run applies
 # here to the "disk to mirror" push and the mirror-registry install itself — see the

@@ -79,7 +79,7 @@ optional and off by default — see [`roles/ocp/sno_upgrade`](../bastion/roles/o
 ```bash
 ansible-playbook prune-mirror-registry.yaml \
   -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}'
-# review the printed delete list, then:
+# review the printed delete list and estimated space freed, then:
 ansible-playbook prune-mirror-registry.yaml \
   -e '{"prune_mirror_registry_openshift_versions": ["<previous-version>"]}' \
   -e prune_mirror_registry_confirm=true

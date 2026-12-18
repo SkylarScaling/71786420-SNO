@@ -148,13 +148,30 @@
   register: _prune_image_count
   changed_when: false
 
+# Blobs only these images use, from the bastion's cache. See README "Estimated space".
+- name: Estimate the space the delete frees after garbage collection
+  command: >-
+    {{ ansible_playbook_python }} -I {{ role_path }}/files/estimate_prune_space.py
+    {{ _prune_delete_list.files[0].path }}
+    {{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2
+  register: _prune_estimate_raw
+  changed_when: false
+  failed_when: false
+
 - name: Report the delete list
+  vars:
+    _est: "{{ _prune_estimate_raw.stdout | from_json if _prune_estimate_raw.rc == 0 else {} }}"
   debug:
-    msg: >-
-      {{ _prune_image_count.stdout }} image(s) queued for deletion, listed in
-      {{ _prune_delete_list.files[0].path }}.
-      {{ 'Deleting now.' if prune_mirror_registry_confirm | bool else
-         'Dry run — review that file, then re-run with -e prune_mirror_registry_confirm=true.' }}
+    msg:
+      - "{{ _prune_image_count.stdout }} image(s) queued for deletion, listed in {{ _prune_delete_list.files[0].path }}."
+      - >-
+        {{ ('About ' ~ _est.freed_gb ~ 'GB would be freed once the time machine window (mirror_registry_tag_expiration) passes: '
+            ~ _est.freed_blobs ~ ' blob(s) used only by these images; ' ~ _est.shared_blobs
+            ~ ' more are shared with images that stay, so they are kept.'
+            ~ ((' ' ~ _est.unmatched | length ~ ' image(s) were not found in the cache and are not counted.') if _est.unmatched | length > 0 else ''))
+           if _est else
+           ('Could not estimate the space freed: ' ~ (_prune_estimate_raw.stderr | default('') | trim).split('\n') | last) }}
+      - "{{ 'Deleting now.' if prune_mirror_registry_confirm | bool else 'Dry run: review that file, then re-run with -e prune_mirror_registry_confirm=true.' }}"
 
 - name: Delete the listed manifests from the mirror registry
   command: >

@@ -16,8 +16,9 @@ ever grows: every `mirror-refresh.yaml` adds content and nothing removes the old
     for operator or image content.
 - Only use operator catalogs this bastion pushed, at the tag that was mirrored. The
   catalogs pushed are listed by `ls <mirror_archive_dir>/working-dir/operator-catalogs/`.
-- The first run is a dry run: it generates and prints the delete list. Review it, then
-  re-run with `-e prune_mirror_registry_confirm=true`.
+- The first run is a dry run: it generates and prints the delete list, with an estimate
+  of the space it would free. Review it, then re-run with
+  `-e prune_mirror_registry_confirm=true`.
 - Never name the running or target release. The role refuses, after checking
   `ClusterVersion` and `openshift_version`.
 - Space comes back after Quay's time machine window (`mirror_registry_tag_expiration`,
@@ -110,6 +111,24 @@ one exact z-stream per entry, plus the in-use-release check above.
   makes no check for blobs shared with other images there, so read the delete list
   first. Leave it off unless you need the space: the cache is what a re-push recovers
   from.
+
+### Estimated space
+
+Every run prints about how much space the delete frees once the time machine window
+passes, worked out by `files/estimate_prune_space.py` from the bastion's oc-mirror
+cache. The cache holds everything pushed from this bastion, so it stands in for the
+registry's contents. The estimate:
+- takes each image on the delete list, plus the platform images of a multi-arch index;
+- counts the blobs those images use that no remaining image in the cache uses, and
+  adds up their size;
+- reports how many blobs are shared with remaining images, and so stay;
+- lists images it couldn't find in the cache, which aren't counted.
+
+The figure is approximate. Content that reached Quay some other way (e.g.
+`push-app-images.yaml`) isn't in the cache, so a blob that content shares could be
+counted as freed. Quay garbage collection also runs in the background, so space can
+take a while longer than the window to come back. If the estimate can't run (e.g. no
+cache), the report says so and the prune still works.
 
 ### Recovery
 

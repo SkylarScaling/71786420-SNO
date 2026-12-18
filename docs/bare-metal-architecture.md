@@ -118,19 +118,20 @@ Quay/Postgres/Redis containers and every blob `oc-mirror`/`podman`/`skopeo` stag
 locally while copying — filling it up breaks container storage in a way that
 surfaces as a registry-side `500 Internal Server Error`, not an obvious disk-full
 error, which is what made it hard to diagnose from the customer side at first.
-`deploy_mirror_registry` now fails fast up front with a `/var` free-space check
-(`bastion_min_free_disk_gb`, default 100GB placeholder — tune once a real run's
-actual usage is known) rather than discovering this ~20+ minutes into a push — see
-that role's README.
+`deploy_mirror_registry` now fails fast up front with a free-space check rather
+than discovering this ~20+ minutes into a push. It checks `/var`, podman's storage
+root (where Quay's storage volume lives) and the oc-mirror cache. Each must have room
+for the archive's size (twice over when both copies land on one filesystem) plus
+`bastion_min_free_disk_gb` (default 100GB) of headroom. See that role's README.
 
 `deploy_mirror_registry`'s push task also retries automatically (already-pushed
 blobs are deduped/skipped on retry, so this is safe) — see that role's README. That
 retry is still reasonable insurance for a genuinely transient overload, but it does
 not fix a persistently full `/var`, which fails identically on every attempt — the
 pre-flight check above is the actual fix for this failure mode.
-**Open item**: confirm the customer's planned 16 cores/16GB/2TB spec leaves enough
-free space under `/var` specifically (not just total disk) for a full mirror push
-under real content volumes, and tune `bastion_min_free_disk_gb` once that's known.
+**Sizing**: the bastion needs about twice the bundle's mirror content free for a
+full push (the oc-mirror cache and Quay storage each hold a copy), plus the extracted
+archive itself, on whichever filesystems those paths live.
 
 It matters here because every content-movement mechanism in this repo (inbound
 mirroring *and* backup export, §3/§8) depends on it: nothing ever assumes the
@@ -569,7 +570,7 @@ no reference rescue image has been built/staged yet.
   bare metal, so it is a no-op here. Superseded content in the bastion's mirror
   registry is removed on request by `prune_mirror_registry`
   (`bastion/playbooks/prune-mirror-registry.yaml`, oc-mirror v2 delete, dry run by
-  default, run from the extracted bundle so it uses the push's workspace and cache).
+  default with an estimate of the space freed, run from the extracted bundle so it uses the push's workspace and cache).
   Space returns after Quay's time machine window, which `deploy_mirror_registry` sets
   to `mirror_registry_tag_expiration` (default `3d`, Quay's own default is 2 weeks).
   The on-cluster Quay registry (`configure_onprem_quay`, application
@@ -656,7 +657,7 @@ content / the actual hardware, don't assume they're already correct:
   intermittent `500 Internal Server Error` from the registry's bearer-token endpoint.
   **Confirmed root cause**: `/var` (backing podman's default container storage) was
   at 100% utilization on the customer's bastion, not a RAM/CPU constraint — see §2.
-  `deploy_mirror_registry` now fails fast up front with a `/var` free-space check
-  (`bastion_min_free_disk_gb`, default 100GB placeholder) before attempting the
-  install or push; tune that default once a real run's actual `/var` usage for this
-  customer's `oc_mirror_operator_packages` selection is known.
+  `deploy_mirror_registry` now fails fast up front with a free-space check of each
+  filesystem the push writes to (`/var`, podman's storage root, the oc-mirror cache),
+  sized from the archive plus `bastion_min_free_disk_gb` headroom, before attempting
+  the install or push.
