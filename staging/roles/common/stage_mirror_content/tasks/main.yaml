@@ -153,6 +153,34 @@
     state: directory
     mode: '0700'
 
+# An empty alternative (a leading, trailing or doubled |) matches every image.
+- name: Fail if the additional-images exclude regex matches everything
+  fail:
+    msg:
+      - "oc_mirror_additional_images_exclude_regex ({{ oc_mirror_additional_images_exclude_regex }}) matches an empty string, so it excludes every image."
+      - "Check for a leading, trailing or doubled | (e.g. 'cuda|rocm|' should be 'cuda|rocm')."
+  when:
+    - oc_mirror_additional_images_exclude_regex | length > 0
+    - "'' is search(oc_mirror_additional_images_exclude_regex)"
+
+- name: Fail if the exclude regex removes every additional image
+  fail:
+    msg:
+      - "oc_mirror_additional_images_exclude_regex ({{ oc_mirror_additional_images_exclude_regex }}) excludes all {{ oc_mirror_additional_images | length }} additional image(s)."
+      - "Narrow the regex, or set oc_mirror_additional_images: [] to mirror none on purpose."
+  when:
+    - oc_mirror_additional_images | length > 0
+    - oc_mirror_additional_images_effective | length == 0
+
+- name: Report the additional images
+  vars:
+    _excluded: "{{ oc_mirror_additional_images | difference(oc_mirror_additional_images_effective) }}"
+  debug:
+    msg: >-
+      Additional images: {{ oc_mirror_additional_images | length }} listed,
+      {{ _excluded | length }} excluded{{ (' by ' ~ oc_mirror_additional_images_exclude_regex) if _excluded else '' }},
+      {{ oc_mirror_additional_images_effective | length }} to mirror.{{ (' Excluded: ' ~ (_excluded | join(', '))) if _excluded else '' }}
+
 - name: Warn that oc_mirror_cache_dir no longer sets the staging cache
   debug:
     msg:

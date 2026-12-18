@@ -434,6 +434,13 @@ operator's relatedImages** — the only way to leave out images the bundle lists
 components you don't enable. Tested with oc-mirror 4.22.17 on a small operator
 (`--dry-run`: 5 images, 3 with two regexes blocked); regex support needs 4.20+.
 `oc_mirror_additional_images_exclude_regex` does the same for `additionalImages`.
+Every run logs `Additional images: N listed, M excluded by <regex>, K to mirror`,
+followed by the excluded images. The run fails before mirroring in two cases:
+- **The regex matches an empty string.** A leading, trailing or doubled `|`, as in
+  `cuda|rocm|`, or something like `.*`, matches every image. A customer run lost all
+  its additional images to a trailing `|` (2026-12-18).
+- **The regex excludes every listed image.** To mirror none on purpose, set
+  `oc_mirror_additional_images: []` instead.
 
 Block only what the enabled components can't pull: anything still referenced by an
 enabled component fails with `ImagePullBackOff`. Check the effect before a long run —
