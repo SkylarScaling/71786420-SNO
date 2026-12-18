@@ -1,0 +1,128 @@
+---
+- name: Clear the restored claim's finalizers ({{ _obc.dest }}/{{ _obc.name }})
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: patched
+    merge_type: merge
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucketClaim
+    namespace: "{{ _obc.dest }}"
+    name: "{{ _obc.name }}"
+    definition:
+      metadata:
+        finalizers: []
+
+- name: Delete the restored claim and its stale Secret/ConfigMap
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: absent
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ _obc.dest }}"
+    name: "{{ _obc.name }}"
+    wait: true
+  loop:
+    - {api: objectbucket.io/v1alpha1, kind: ObjectBucketClaim}
+    - {api: v1, kind: Secret}
+    - {api: v1, kind: ConfigMap}
+  loop_control:
+    label: "{{ item.kind }}"
+
+- name: Read the ObjectBuckets
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucket
+  register: _obc_object_buckets
+
+- name: Select the ones claimed by this claim
+  set_fact:
+    _obc_stale_obs: >-
+      {{ _obc_object_buckets.resources
+         | selectattr('spec.claimRef', 'defined')
+         | selectattr('spec.claimRef.namespace', 'equalto', _obc.dest)
+         | selectattr('spec.claimRef.name', 'equalto', _obc.name)
+         | list }}
+
+- name: Clear stale ObjectBuckets' finalizers
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: patched
+    merge_type: merge
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucket
+    name: "{{ item.metadata.name }}"
+    definition:
+      metadata:
+        finalizers: []
+  loop: "{{ _obc_stale_obs }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
+- name: Delete stale ObjectBuckets
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: absent
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucket
+    name: "{{ item.metadata.name }}"
+    wait: true
+  loop: "{{ _obc_stale_obs }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
+- name: Delete the existing bucket {{ _obc.bucket }} so the claim can own it
+  no_log: true
+  command: "{{ bin_dir }}/rclone purge \"{{ _obc_noobaa_remote }}{{ _obc.bucket }}\""
+  when: _obc.bucket | length > 0 and _obc.bucket in _obc_existing_buckets
+
+- name: Recreate the claim ({{ _obc.dest }}/{{ _obc.name }})
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: objectbucket.io/v1alpha1
+      kind: ObjectBucketClaim
+      metadata:
+        name: "{{ _obc.name }}"
+        namespace: "{{ _obc.dest }}"
+        labels: "{{ _obc.labels | dict2items | rejectattr('key', 'search', 'bucket-provisioner') | items2dict }}"
+      spec: "{{ _obc_spec | combine(_obc_name_field) }}"
+  vars:
+    _obc_spec: "{{ {'storageClassName': _obc.spec.storageClassName} | combine({'additionalConfig': _obc.spec.additionalConfig} if _obc.spec.additionalConfig is defined else {}) }}"
+    _obc_name_field: "{{ {'bucketName': _obc.bucket} if _obc.bucket else {'generateBucketName': _obc.spec.generateBucketName | default(_obc.name)} }}"
+
+- name: Wait for the claim to bind
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucketClaim
+    namespace: "{{ _obc.dest }}"
+    name: "{{ _obc.name }}"
+  register: _obc_new_claim
+  until: (_obc_new_claim.resources | first | default({})).status.phase | default('') == 'Bound'
+  retries: "{{ trigger_oadp_restore_obc_bound_retries }}"
+  delay: "{{ trigger_oadp_restore_obc_bound_delay }}"
+
+- name: Read the new bucket name
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ _obc.dest }}"
+    name: "{{ _obc.name }}"
+  register: _obc_new_cm
+
+- name: Reload the exported data into the new bucket
+  no_log: true
+  command: >
+    {{ bin_dir }}/rclone sync "{{ _obc.data_dir }}"
+    "{{ _obc_noobaa_remote }}{{ _obc_new_cm.resources[0].data.BUCKET_NAME }}"
+  when: _obc.has_data
+
+- name: Report the re-provisioned claim
+  debug:
+    msg: >-
+      COMPLETED {{ _obc.dest }}/{{ _obc.name }}: bound to bucket
+      {{ _obc_new_cm.resources[0].data.BUCKET_NAME }},
+      {{ 'data reloaded from ' ~ _obc.data_dir if _obc.has_data else 'empty (no exported data)' }}.

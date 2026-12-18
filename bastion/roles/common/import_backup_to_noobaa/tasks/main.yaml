@@ -49,6 +49,14 @@
   loop: "{{ _backup_restore_bucket_stat.results }}"
   when: not item.stat.exists
 
+- name: Warn about app buckets in backup_restore_buckets
+  debug:
+    msg:
+      - "WARNING: {{ backup_restore_buckets | difference([backup_s3_bucket | default('')]) }} will be created as admin-owned buckets."
+      - "An ObjectBucketClaim can bind to such a bucket but its credentials can't access it."
+      - "List app OBCs in backup_app_obcs instead — trigger_oadp_restore restores their data after the claim is re-provisioned."
+  when: backup_restore_buckets | difference([backup_s3_bucket | default('')]) | length > 0
+
 - name: Ensure bin_dir exists
   file:
     path: "{{ bin_dir }}"

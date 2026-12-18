@@ -40,3 +40,16 @@
     - import_role:
         name: package_bastion_bundle
       tags: [package]
+
+    # Lets the next run leave out what this bundle carries.
+    - import_role:
+        name: stage_mirror_content
+        tasks_from: record_bundled_history.yml
+      tags: [package]
+
+    # Opt-in: free the oc-mirror cache once the bundle exists.
+    - import_role:
+        name: stage_mirror_content
+        tasks_from: cleanup_cache.yml
+      when: oc_mirror_cleanup_cache_after_bundle | default(false) | bool
+      tags: [package]

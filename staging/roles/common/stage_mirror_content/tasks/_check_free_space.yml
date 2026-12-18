@@ -1,14 +1,15 @@
 ---
-# Reports free GiB on the archive and cache volumes; fails below oc_mirror_min_free_gb.
+# Reports free GiB on the archive and cache volumes. oc_mirror_min_free_gb is the total
+# the run needs, so it's enforced only before the first pass that runs.
 - name: Ensure the oc-mirror cache directory exists
   file:
-    path: "{{ oc_mirror_cache_dir }}"
+    path: "{{ oc_mirror_staging_cache_dir }}"
     state: directory
     mode: '0700'
 
 - name: Read free space on the archive and cache volumes
   shell: "df -BG --output=avail '{{ item }}' | tail -n 1 | tr -dc '0-9'"
-  loop: "{{ [oc_mirror_workspace ~ '/archive', oc_mirror_cache_dir] | unique | list }}"
+  loop: "{{ [oc_mirror_workspace ~ '/archive', oc_mirror_staging_cache_dir] | unique | list }}"
   register: _free_gb
   changed_when: false
 
@@ -27,4 +28,11 @@
   loop: "{{ _free_gb.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: (oc_mirror_min_free_gb | int) > 0 and (item.stdout | int) < (oc_mirror_min_free_gb | int)
+  when:
+    - not (_min_free_checked | default(false))
+    - (oc_mirror_min_free_gb | int) > 0
+    - (item.stdout | int) < (oc_mirror_min_free_gb | int)
+
+- name: Enforce oc_mirror_min_free_gb only once per run
+  set_fact:
+    _min_free_checked: true

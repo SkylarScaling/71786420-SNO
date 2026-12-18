@@ -117,6 +117,9 @@ all:
 
     # --- Backup / DR target (in-cluster, via configure_mcg's NooBaa) ---
     backup_s3_bucket: "{{ cluster_name }}-oadp-backup"
+    # App ObjectBucketClaims whose bucket data is exported and restored with the
+    # namespace — see docs/backup-and-recovery.md "Restoring namespaces with OBC buckets".
+    backup_app_obcs: []   # e.g. [{namespace: my-app, name: my-app-bucket}]
 
     # --- Backup/log export egress (roles/ocp/configure_mcg_backup_export) ---
     # Relays staged S3 data out to a real external target via staging. See

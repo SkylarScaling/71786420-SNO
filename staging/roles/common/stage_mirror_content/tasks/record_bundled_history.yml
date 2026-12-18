@@ -1,0 +1,22 @@
+---
+# Runs after package_bastion_bundle: records oc-mirror's history as of this bundle, so
+# the next run leaves out what this bundle carries. See README "Incremental bundles".
+- name: Find oc-mirror's history as of this bundle
+  shell: "ls -t {{ oc_mirror_workspace }}/archive/working-dir/.history/.history-* 2>/dev/null | head -n 1"
+  register: _latest_history
+  changed_when: false
+  failed_when: false
+
+- name: Record it as the bundled history
+  copy:
+    src: "{{ _latest_history.stdout }}"
+    dest: "{{ oc_mirror_bundled_history_file }}"
+    remote_src: true
+    mode: '0600'
+  when: _latest_history.stdout | length > 0
+
+- name: "COMPLETED bundle record"
+  debug:
+    msg: >-
+      {{ ('Recorded ' ~ oc_mirror_bundled_history_file ~ ': the next bundle leaves out what this one carries, so transfer and apply bundles in order (or set oc_mirror_force_restart for a full one).')
+         if _latest_history.stdout | length > 0 else 'No oc-mirror history found; nothing recorded.' }}

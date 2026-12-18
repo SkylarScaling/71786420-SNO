@@ -27,6 +27,10 @@ is not automated" gap `configure_oadp_backup`'s README flags.
   `trigger_oadp_restore_cnpg_namespaces` to that namespace's name(s) (the *source*
   names, same keys used in `trigger_oadp_restore_namespace_mapping`) — see "CNPG
   post-restore fixups" below.
+- **Restoring a namespace whose app uses an `ObjectBucketClaim` bucket?** List the
+  claim in `backup_app_obcs` in the inventory, and pull the latest export onto the
+  bastion first. This role re-provisions the claim and reloads its data. See
+  "ObjectBucketClaim post-restore fixups" below.
 
 ## Full Details:
 
@@ -65,6 +69,52 @@ This role still only confirms the `ClusterRoleBinding`/`Lease` objects were
 (re)created, the same way it only confirms Velero's own reported phase for the
 restore itself — verify each CNPG `Cluster` actually reconciles and the application
 data is intact yourself.
+
+## ObjectBucketClaim post-restore fixups
+
+Velero restores an OBC's object, Secret and ConfigMap. It doesn't restore the NooBaa
+bucket, the per-claim NooBaa account, or the cluster-scoped `ObjectBucket`, because
+`includeClusterResources: false` and NooBaa state isn't a Kubernetes object. It
+doesn't restore the bucket's contents either. The restored claim keeps a stale
+`spec.objectBucketName` and stays `Pending`. Its Secret holds keys for an account
+that no longer exists, so the app gets "invalid access key". Creating the bucket by
+hand doesn't help. The claim binds to it, but the bucket is owned by whichever
+account created it, so the claim's keys can't use it. (Seen on a customer rehearsal,
+2026-12-17.)
+
+For each entry in `trigger_oadp_restore_obcs` (default: `backup_app_obcs`, source
+namespaces, the same list `export_backup_from_noobaa` exports), `tasks/obc_fixups.yml`
+does the following once the `Restore` completes:
+
+1. Skips claims that aren't in the restored namespace, and claims that are already
+   `Bound`. A live claim is never touched.
+2. Before changing anything, it fails if the exported data at
+   `trigger_oadp_restore_obc_data_dir/<namespace>/<name>` is missing (unless
+   `trigger_oadp_restore_obc_require_data: false`). It also fails if a bucket with
+   the claim's name already exists in NooBaa (unless
+   `trigger_oadp_restore_obc_replace_existing_bucket: true`, which deletes and
+   reloads it, and only when exported data exists).
+3. Clears the claim's finalizers. Deletes the claim, its Secret and ConfigMap, and
+   any `ObjectBucket` whose `claimRef` points at it in the destination namespace.
+4. Re-creates the claim with only `storageClassName`, `additionalConfig` and the
+   claim's labels, minus the provisioner's own label. Restoring into the original
+   namespace keeps `bucketName`. Restoring into a mapped namespace uses
+   `generateBucketName`, so it can't collide with the live bucket.
+5. Waits for `Bound` (`trigger_oadp_restore_obc_bound_retries`/`_delay`), reads the
+   new `BUCKET_NAME`, and `rclone sync`s the exported data into it using the NooBaa
+   admin credentials (`{{ bin_dir }}/rclone`, same as the export/import roles).
+6. Restarts every Deployment and StatefulSet in each affected namespace, so they
+   pick up the new Secret/ConfigMap (`trigger_oadp_restore_obc_restart_workloads`).
+
+**Not yet verified against a live cluster:**
+- that NooBaa provisions the re-created claim cleanly once the stale objects are
+  gone;
+- that the admin account can write to and purge a bucket owned by a claim's account;
+- that `bucket-provisioner` is the only provisioner-managed label to strip.
+
+Confirm all three on the first rehearsal. Also check that the app reads its bucket
+name from the claim's ConfigMap rather than hard-coding it, because a mapped
+restore gets a new generated name.
 
 ## Why a separate role from `trigger_oadp_backup`
 

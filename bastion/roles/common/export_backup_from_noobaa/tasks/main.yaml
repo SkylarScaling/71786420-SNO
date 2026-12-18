@@ -55,3 +55,41 @@
     "{{ backup_export_workspace }}/{{ item }}"
   loop: "{{ backup_export_buckets }}"
   when: backup_export_buckets | length > 0
+
+- name: Look up the bucket behind each app ObjectBucketClaim
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ item.namespace }}"
+    name: "{{ item.name }}"
+  loop: "{{ backup_app_obcs }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+  register: _export_obc_configmaps
+
+- name: Fail if an app ObjectBucketClaim has no bucket to export
+  fail:
+    msg: >-
+      ObjectBucketClaim {{ item.item.namespace }}/{{ item.item.name }} has no bound
+      bucket (its ConfigMap is missing or has no BUCKET_NAME). Fix the claim or remove
+      it from backup_app_obcs.
+  loop: "{{ _export_obc_configmaps.results }}"
+  loop_control:
+    label: "{{ item.item.namespace }}/{{ item.item.name }}"
+  when: item.resources | length == 0 or not (item.resources[0].data.BUCKET_NAME | default(''))
+
+- name: Export each app ObjectBucketClaim's bucket to the local workspace
+  no_log: true
+  command: >
+    {{ bin_dir }}/rclone sync
+    ":s3,provider=Other,env_auth=false,access_key_id={{ noobaa_s3_access_key }},secret_access_key={{ noobaa_s3_secret_key }},endpoint='{{ noobaa_s3_endpoint }}':{{ item.resources[0].data.BUCKET_NAME }}"
+    "{{ backup_export_workspace }}/_obc/{{ item.item.namespace }}/{{ item.item.name }}"
+  loop: "{{ _export_obc_configmaps.results }}"
+
+- name: Report the exported app ObjectBucketClaims
+  debug:
+    msg: "COMPLETED export of {{ item.item.namespace }}/{{ item.item.name }} (bucket {{ item.resources[0].data.BUCKET_NAME }}) to {{ backup_export_workspace }}/_obc/{{ item.item.namespace }}/{{ item.item.name }}"
+  loop: "{{ _export_obc_configmaps.results }}"
+  loop_control:
+    label: "{{ item.item.namespace }}/{{ item.item.name }}"

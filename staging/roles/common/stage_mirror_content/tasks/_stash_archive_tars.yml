@@ -10,8 +10,11 @@
     n=$(ls "$parts"/mirror_*.tar 2>/dev/null | wc -l)
     for f in $(ls "{{ oc_mirror_workspace }}"/archive/mirror_*.tar 2>/dev/null | sort); do
       n=$((n + 1))
-      mv "$f" "$parts/$(printf 'mirror_%06d.tar' "$n")"
+      dest="$parts/$(printf 'mirror_%06d.tar' "$n")"
+      mv "$f" "$dest"
+      echo "$(basename "$dest") $(du -h "$dest" | cut -f1)"
     done
   args:
     executable: /bin/bash
-  changed_when: true
+  register: _stash_result
+  changed_when: _stash_result.stdout | length > 0

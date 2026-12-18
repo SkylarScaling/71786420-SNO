@@ -10,8 +10,11 @@ export (removable media by default, or an automated push via `backup_egress_mode
 ### To use this correctly:
 
 - `backup_export_buckets` defaults to just the OADP/Velero backup bucket
-  (`backup_s3_bucket`) — add application-created buckets per-environment if those
-  also need exporting.
+  (`backup_s3_bucket`).
+- App buckets that come from an `ObjectBucketClaim` go in `backup_app_obcs`
+  (`[{namespace, name}]`), not `backup_export_buckets`. Each one is exported to
+  `{{ backup_export_workspace }}/_obc/<namespace>/<name>`. The role finds the bucket
+  through the claim's ConfigMap and fails if the claim isn't bound.
 - `rclone` is assumed already present at `{{ bin_dir }}/rclone` — `stage_mirror_content`/
   `unpack_bastion_bundle` stage and extract it, same as `oc`/`openshift-install`.
   This role used to download it directly on the bastion itself, which has no
@@ -42,8 +45,10 @@ modes (`internal`, `network`).
 
 - `backup_export_buckets`: list of NooBaa bucket names to export. Defaults to just
   `backup_s3_bucket` (the OADP/Velero backup bucket) — without it, OADP's own
-  backups, including stateful-workload PV data, would never leave the node. Add
-  application-created buckets per-environment if those also need exporting.
+  backups, including stateful-workload PV data, would never leave the node.
+- `backup_app_obcs`: app `ObjectBucketClaim`s to export, as `[{namespace, name}]`.
+  Set it in the inventory, since `trigger_oadp_restore` reads the same list. Why
+  these aren't listed in `backup_export_buckets`: see `docs/backup-and-recovery.md` §7.
 - `backup_export_workspace`: local staging directory on the bastion.
 - `bin_dir`: where `rclone` is expected to already be extracted — same convention
   used elsewhere in this repo (`stage_mirror_content`/`unpack_bastion_bundle`).

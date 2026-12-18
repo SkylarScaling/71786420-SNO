@@ -1,0 +1,170 @@
+---
+# Restored ObjectBucketClaims point at a bucket/account that no longer exists.
+# Re-provision each one, then reload its exported data. See README.
+- name: Read the NooBaa S3 endpoint and admin credentials
+  block:
+    - name: Read the NooBaa admin credentials
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: v1
+        kind: Secret
+        namespace: openshift-storage
+        name: noobaa-admin
+      register: _obc_noobaa_admin
+
+    - name: Read the NooBaa S3 Route
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ sno_kubeconfig }}"
+        api_version: route.openshift.io/v1
+        kind: Route
+        namespace: openshift-storage
+        name: s3
+      register: _obc_noobaa_route
+
+    - name: Build the rclone remote for NooBaa
+      no_log: true
+      set_fact:
+        _obc_noobaa_remote: >-
+          :s3,provider=Other,env_auth=false,access_key_id={{ _obc_noobaa_admin.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }},secret_access_key={{ _obc_noobaa_admin.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }},endpoint='https://{{ _obc_noobaa_route.resources[0].spec.host }}':
+
+- name: Read each restored ObjectBucketClaim
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: objectbucket.io/v1alpha1
+    kind: ObjectBucketClaim
+    namespace: "{{ trigger_oadp_restore_namespace_mapping[item.namespace] | default(item.namespace) }}"
+    name: "{{ item.name }}"
+  loop: "{{ trigger_oadp_restore_obcs }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+  register: _obc_claims
+
+- name: Check for each claim's exported data
+  stat:
+    path: "{{ trigger_oadp_restore_obc_data_dir }}/{{ item.namespace }}/{{ item.name }}"
+  loop: "{{ trigger_oadp_restore_obcs }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+  register: _obc_data
+
+- name: Plan the claims to re-provision
+  set_fact:
+    _obc_plan: >-
+      {{ _obc_plan | default([]) + [{
+           'namespace': _src.namespace,
+           'name': _src.name,
+           'dest': _dest,
+           'found': _claim | length > 0,
+           'bound': (_claim.status | default({})).phase | default('') == 'Bound',
+           'spec': _claim.spec | default({}),
+           'labels': (_claim.metadata | default({})).labels | default({}),
+           'bucket': (_claim.spec | default({})).bucketName | default('') if _dest == _src.namespace else '',
+           'data_dir': item.1.stat.path | default(trigger_oadp_restore_obc_data_dir ~ '/' ~ _src.namespace ~ '/' ~ _src.name),
+           'has_data': item.1.stat.isdir | default(false)
+         }] }}
+  vars:
+    _src: "{{ item.0.item }}"
+    _claim: "{{ item.0.resources | first | default({}) }}"
+    _dest: "{{ trigger_oadp_restore_namespace_mapping[item.0.item.namespace] | default(item.0.item.namespace) }}"
+  loop: "{{ _obc_claims.results | zip(_obc_data.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item.namespace }}/{{ item.0.item.name }}"
+
+- name: Select the claims to re-provision
+  set_fact:
+    _obc_todo: "{{ _obc_plan | selectattr('found') | rejectattr('bound') | list }}"
+
+- name: Report claims left alone
+  debug:
+    msg: >-
+      SKIPPED {{ item.dest }}/{{ item.name }}:
+      {{ 'already Bound (live claim, not touched)' if item.bound else 'not found in the restored namespace' }}
+  loop: "{{ _obc_plan | rejectattr('found') | list + _obc_plan | selectattr('bound') | list }}"
+  loop_control:
+    label: "{{ item.dest }}/{{ item.name }}"
+
+- name: Fail before changing anything if exported data is missing
+  fail:
+    msg:
+      - "No exported data for: {{ _obc_todo | rejectattr('has_data') | map(attribute='data_dir') | list }}"
+      - "Pull the export onto the bastion first (restore-from-export.yaml), or set"
+      - "trigger_oadp_restore_obc_require_data: false to re-provision with an empty bucket."
+  when:
+    - trigger_oadp_restore_obc_require_data | bool
+    - _obc_todo | rejectattr('has_data') | list | length > 0
+
+- name: List the buckets already in NooBaa
+  no_log: true
+  command: "{{ bin_dir }}/rclone lsjson --dirs-only \"{{ _obc_noobaa_remote }}\""
+  register: _obc_existing_buckets_raw
+  changed_when: false
+  when: _obc_todo | map(attribute='bucket') | select | list | length > 0
+
+- name: Find claims whose bucket name is already taken
+  set_fact:
+    _obc_existing_buckets: >-
+      {{ (_obc_existing_buckets_raw.stdout | default('[]') | from_json | map(attribute='Name') | list)
+         | intersect(_obc_todo | map(attribute='bucket') | select | list) }}
+
+- name: Fail if a claim's bucket name is already taken
+  fail:
+    msg:
+      - "Bucket(s) {{ _obc_existing_buckets }} already exist in NooBaa, owned by another account."
+      - "A re-provisioned claim would bind to them but its credentials couldn't access them."
+      - "Set trigger_oadp_restore_obc_replace_existing_bucket: true to delete them and reload"
+      - "the exported data, or delete them yourself first."
+  when:
+    - _obc_existing_buckets | length > 0
+    - not trigger_oadp_restore_obc_replace_existing_bucket | bool
+
+- name: Fail if a bucket would be replaced without exported data to reload
+  fail:
+    msg: "Refusing to delete {{ item.bucket }}: no exported data at {{ item.data_dir }}."
+  loop: "{{ _obc_todo }}"
+  loop_control:
+    label: "{{ item.dest }}/{{ item.name }}"
+  when: item.bucket in _obc_existing_buckets and not item.has_data
+
+- name: Re-provision each claim
+  include_tasks: _reprovision_obc.yml
+  loop: "{{ _obc_todo }}"
+  loop_control:
+    loop_var: _obc
+    label: "{{ _obc.dest }}/{{ _obc.name }}"
+
+- name: Find workloads in namespaces with re-provisioned claims
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    api_version: apps/v1
+    kind: "{{ item.1 }}"
+    namespace: "{{ item.0 }}"
+  loop: "{{ _obc_todo | map(attribute='dest') | unique | product(['Deployment', 'StatefulSet']) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  register: _obc_workloads
+  when: trigger_oadp_restore_obc_restart_workloads | bool
+
+- name: Restart them so they pick up the new credentials
+  kubernetes.core.k8s:
+    kubeconfig: "{{ sno_kubeconfig }}"
+    state: patched
+    api_version: apps/v1
+    kind: "{{ item.kind }}"
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ ansible_date_time.iso8601 }}"
+  loop: "{{ _obc_workloads.results | default([]) | selectattr('resources', 'defined') | map(attribute='resources') | flatten }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.kind }}/{{ item.metadata.name }}"
+  when: trigger_oadp_restore_obc_restart_workloads | bool
+
+- name: Report the ObjectBucketClaim fixups
+  debug:
+    msg:
+      - "COMPLETED ObjectBucketClaim fixups: {{ _obc_todo | map(attribute='dest') | zip(_obc_todo | map(attribute='name')) | map('join', '/') | list }}"
+      - "Check each application can read its bucket before considering the restore successful."

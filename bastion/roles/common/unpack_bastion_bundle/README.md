@@ -112,6 +112,22 @@ changed. rsync only transfers what's missing or different, so retrying after a
 partial/interrupted copy (e.g. the disk-full failure mode below) resumes cheaply
 instead of re-verifying everything from scratch.
 
+## Replacing the previous bundle's archive
+
+Every bundle numbers its tars from `mirror_000001.tar`, and the copy into
+`mirror_archive_dir` doesn't delete anything. So a new bundle with fewer tars than
+the last one used to leave the old higher-numbered tars in place. Disk-to-mirror
+then extracted them again, which wasted disk and time and could overlay older
+catalog metadata. When a fresh `mirror-content/` is present, this role now first
+removes the old `mirror_*.tar`, `bundle-info.json` and `.disk-to-mirror-complete`.
+
+It refuses to do that if the old bundle has a `bundle-info.json` but no
+`.disk-to-mirror-complete`, meaning it was never pushed. The new bundle is
+probably incremental and depends on it. Push the old bundle first, or re-bundle on
+staging with `-e oc_mirror_force_restart=true` and set
+`-e mirror_archive_replace_unpushed=true` here. An archive from older automation has
+neither file and is just removed.
+
 ## Variables
 
 | Variable | Default | Notes |
@@ -121,6 +137,7 @@ instead of re-verifying everything from scratch.
 | `bastion_bundle_name` | `sno-bastion-bundle-{{ cluster_name }}.tar.gz` | Same variable name (and default) as `package_bastion_bundle`'s own — must match so this role finds the right `.sha256` file. |
 | `bastion_bundle_tarball_path` | `~/{{ bastion_bundle_name }}` | Where the operator copied the staging-produced tar.gz before extracting it. Verified against its adjacent `.sha256` file if both are present — see "Checksum verification" above. Set to `''` to skip. |
 | `mirror_archive_dir` | `/opt/mirror-content/archive` | Same variable name (and default) as `deploy_mirror_registry`'s — must match since that's how this role's output reaches that role's input. |
+| `mirror_archive_replace_unpushed` | `false` | Replace a previous bundle that was never pushed. Only safe with a full bundle — see "Replacing the previous bundle's archive". |
 | `mirror_installers_dir` | `/opt/mirror-installers` | Must match `deploy_mirror_registry`/`configure_bastion_services`'s own default. |
 | `mirror_registry_install_dir` | `/opt/mirror-registry` | Same variable name (and default) as `deploy_mirror_registry`'s — only exists here to derive `oc_mirror_cache_dir` below the same way that role does. Override this (not `oc_mirror_cache_dir` directly) if you need to move the install off `/opt`, e.g. onto a bigger volume. |
 | `oc_mirror_cache_dir` | `{{ mirror_registry_install_dir }}/oc-mirror-cache` | Must match `deploy_mirror_registry`'s own resolved value — this is where the release-content cache handoff lands, and `deploy_mirror_registry`'s disk-to-mirror push reads `--cache-dir` from the same path. Derived from `mirror_registry_install_dir` specifically so a single override of that var keeps both roles pointed at the same directory — confirmed live as a real failure mode when this used to be an independent literal: overriding only `mirror_registry_install_dir` left this role writing the handoff to the old path while the push read from the new one, reproducing the "manifest unknown" failure the handoff exists to prevent (see `deploy_mirror_registry`/`stage_mirror_content` READMEs). |

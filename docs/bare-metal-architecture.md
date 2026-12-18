@@ -228,11 +228,19 @@ mirroring many operators in a single invocation needs disk headroom proportional
 the whole batch's combined size at once, while the same content mirrored a few
 operators at a time stays within the same disk limit. Additional images are mirrored
 in their own final pass, the cache can live on a separate volume
-(`oc_mirror_cache_dir`), and `oc_mirror_min_free_gb` fails a pass early on low disk.
-Each pass's archive tar is set aside and restored after the last pass, because
+(`oc_mirror_staging_cache_dir`), and `oc_mirror_min_free_gb` fails the run early on low disk.
+Each pass's archive tar is set aside and restored after the last pass (finished passes are recorded so a failed run resumes), because
 oc-mirror replaces the tars on every run. Batching is per operator package and cache plus archive both stay on disk, so size
-staging at roughly twice the content. See `stage_mirror_content`'s README "Batched
-mirroring" and "Disk sizing".
+staging at roughly twice the content. After the first bundle each bundle is
+incremental (only content not in an earlier packaged bundle), so bundles must be
+applied in order. Each bundle carries a `bundle-info.json`. On the bastion,
+`deploy_mirror_registry` refuses an incremental bundle when its cache has no record of
+an earlier push. `unpack_bastion_bundle` removes the previous bundle's tars, but
+refuses to replace one that was never pushed. `oc_mirror_force_restart` produces a
+full bundle, and
+`oc_mirror_cleanup_cache_after_bundle` (opt-in) frees the cache after packaging. See
+`stage_mirror_content`'s README "Batched mirroring", "Disk sizing" and "Incremental
+bundles".
 
 Mirroring the operator content to the bastion's registry is necessary but not
 sufficient — OLM still resolves every `Subscription` in this repo against the
@@ -479,9 +487,13 @@ export: physically copy the data from removable media back onto the bastion firs
 **Export scope**: `export_backup_from_noobaa`'s `backup_export_buckets` defaults to
 just the OADP backup bucket (`backup_s3_bucket`) — the bucket `configure_oadp_backup`
 writes Velero backups to, including stateful-workload PV data captured via kopia.
-Without this default, OADP's backups would never actually leave the node. Add
-application-created buckets per-environment if those also need
-exporting.
+Without this default, OADP's backups would never actually leave the node. App
+buckets provisioned through an `ObjectBucketClaim` go in `backup_app_obcs` instead,
+not `backup_export_buckets`. OADP backs up the claim object but not the bucket
+contents, so the export is the only copy of that data. Each listed claim's bucket
+is exported under `_obc/<namespace>/<name>`. On restore, `trigger_oadp_restore`
+re-provisions the claim so NooBaa issues a new bucket, account and credentials,
+reloads the exported data, and restarts the namespace's workloads.
 
 **Log/metrics export is explicitly out of scope / not yet built** — don't assume
 `backup_egress_mode` covers Loki data.

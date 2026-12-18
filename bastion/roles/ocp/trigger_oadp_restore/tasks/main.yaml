@@ -102,3 +102,7 @@
       - "This role only confirms the ClusterRoleBinding/Lease objects were (re)created —"
       - "verify each CNPG Cluster actually reconciles and data is intact yourself."
   when: trigger_oadp_restore_cnpg_namespaces | length > 0
+
+- name: Re-provision restored app ObjectBucketClaims
+  include_tasks: obc_fixups.yml
+  when: trigger_oadp_restore_obcs | length > 0

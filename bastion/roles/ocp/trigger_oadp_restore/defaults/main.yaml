@@ -31,3 +31,28 @@ trigger_oadp_restore_cnpg_clusterroles:
   - cnpg-manager
   - cnpg-scc-role
 trigger_oadp_restore_cnpg_serviceaccount: cnpg-manager
+
+# App ObjectBucketClaims to re-provision after the restore, as [{namespace, name}]
+# (source namespaces). Defaults to the same list export_backup_from_noobaa exports.
+# See README "ObjectBucketClaim post-restore fixups".
+trigger_oadp_restore_obcs: "{{ backup_app_obcs | default([]) }}"
+
+# Where each claim's exported data is read from: <dir>/<namespace>/<name>.
+trigger_oadp_restore_obc_data_dir: "{{ backup_export_workspace | default('/opt/backup-export') }}/_obc"
+
+# Fail before changing anything if a claim's exported data is missing. Set false to
+# re-provision the claim with an empty bucket instead.
+trigger_oadp_restore_obc_require_data: true
+
+# A bucket with the claim's name already exists in NooBaa (e.g. created by hand or by
+# an older import). Set true to delete it and reload it from the exported data.
+trigger_oadp_restore_obc_replace_existing_bucket: false
+
+# Restart Deployments/StatefulSets in each namespace whose claim was re-provisioned,
+# so they pick up the new credentials.
+trigger_oadp_restore_obc_restart_workloads: true
+
+trigger_oadp_restore_obc_bound_retries: 30
+trigger_oadp_restore_obc_bound_delay: 10
+
+bin_dir: "~/.local/bin"

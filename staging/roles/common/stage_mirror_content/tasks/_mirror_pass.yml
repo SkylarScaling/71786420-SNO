@@ -1,0 +1,37 @@
+---
+# One mirror pass, looped from main.yaml. Skipped if an earlier, interrupted run already
+# completed this exact pass (same rendered config) — see README "Resuming a run".
+- name: "Render the oc-mirror ImageSetConfiguration for {{ _batch_label }}"
+  template:
+    src: imageset-config.yaml.j2
+    dest: "{{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml"
+    mode: '0600'
+  vars:
+    _imageset_packages: "{{ _pass.packages }}"
+    _imageset_include_platform: "{{ _pass.platform }}"
+    _imageset_include_operators: "{{ _pass.operators }}"
+    _imageset_include_additional: "{{ _pass.additional }}"
+
+- name: Fingerprint this pass's configuration
+  stat:
+    path: "{{ oc_mirror_workspace }}/archive/imageset-config-batch.yaml"
+  register: _pass_config_stat
+
+- name: Check whether this pass already completed in an earlier run
+  command: "grep -qxF {{ _pass_config_stat.stat.checksum }} {{ oc_mirror_archive_parts_dir }}/.completed-passes"
+  register: _pass_done_check
+  changed_when: false
+  failed_when: false
+
+- name: "RESUMED: skipping {{ _batch_label }} (completed by an earlier run)"
+  debug:
+    msg: >-
+      {{ _batch_label }} already completed in an earlier, interrupted run with this
+      exact configuration; its archive tar in {{ oc_mirror_archive_parts_dir }} is reused.
+  when: _pass_done_check.rc == 0
+
+- name: "Mirror {{ _batch_label }}"
+  include_tasks: _mirror_operator_batch.yml
+  vars:
+    _pass_checksum: "{{ _pass_config_stat.stat.checksum }}"
+  when: _pass_done_check.rc != 0

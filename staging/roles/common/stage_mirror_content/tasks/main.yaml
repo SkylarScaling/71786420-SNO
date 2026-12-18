@@ -153,6 +153,13 @@
     state: directory
     mode: '0700'
 
+- name: Warn that oc_mirror_cache_dir no longer sets the staging cache
+  debug:
+    msg:
+      - "WARNING: oc_mirror_cache_dir is set, but on staging it was renamed to oc_mirror_staging_cache_dir."
+      - "This run caches in {{ oc_mirror_staging_cache_dir }}. oc_mirror_cache_dir now only sets the bastion's cache."
+  when: oc_mirror_cache_dir is defined
+
 - name: Render the oc-mirror ImageSetConfiguration
   template:
     src: imageset-config.yaml.j2
@@ -192,8 +199,57 @@
       {%- endif -%}
       {{ ns.p }}
 
+- name: Reset the run state
+  block:
+    - name: Reset the once-per-run free-space check
+      set_fact:
+        _min_free_checked: false
+    - name: Discard saved passes for a fresh start
+      shell: |
+        rm -rf "{{ oc_mirror_archive_parts_dir }}" "{{ oc_mirror_workspace }}/archive/working-dir/.history" "{{ oc_mirror_bundled_history_file }}"
+      when: oc_mirror_force_restart | bool
+
+# Blobs in bundles already packaged (recorded by record_bundled_history.yml after
+# packaging), which the bastion has. Kept across resumes. Not oc-mirror's own latest
+# history: a run that was never packaged mustn't count as shipped.
+- name: Record which blobs earlier bundles already carried
+  shell: |
+    set -e
+    parts="{{ oc_mirror_archive_parts_dir }}"
+    mkdir -p "$parts"
+    if [ ! -e "$parts/.history-baseline" ]; then
+      if [ -s "{{ oc_mirror_bundled_history_file }}" ]; then
+        cp "{{ oc_mirror_bundled_history_file }}" "$parts/.history-baseline"
+      else
+        : > "$parts/.history-baseline"
+      fi
+      echo created
+    fi
+  args:
+    executable: /bin/bash
+  register: _baseline_result
+  changed_when: "'created' in _baseline_result.stdout"
+
+- name: Read the run state
+  shell: |
+    parts="{{ oc_mirror_archive_parts_dir }}"
+    echo "$(cat "$parts/.completed-passes" 2>/dev/null | wc -l) $(wc -l < "$parts/.history-baseline")"
+  register: _run_state
+  changed_when: false
+
+- name: Report whether this is a fresh or resumed run
+  vars:
+    _done: "{{ _run_state.stdout.split()[0] | int }}"
+    _prev: "{{ _run_state.stdout.split()[1] | int }}"
+  debug:
+    msg:
+      - "=================================================================="
+      - "{{ 'RESUMING an interrupted run: ' ~ _done ~ ' completed pass(es) on record will be skipped if unchanged' if (_done | int) > 0 else 'FRESH run' }} ({{ _oc_mirror_passes | length }} pass(es) planned)."
+      - "{{ 'Incremental bundle: ' ~ _prev ~ ' blob(s) carried by earlier packaged bundles are left out (the bastion already has them).' if (_prev | int) > 0 else 'No earlier packaged bundle on record: anything oc-mirror archived before is carried again via the cache handoff.' }}"
+      - "=================================================================="
+
 - name: Mirror each pass to disk (requires internet access + the real pull secret)
-  include_tasks: _mirror_operator_batch.yml
+  include_tasks: _mirror_pass.yml
   loop: "{{ _oc_mirror_passes }}"
   loop_control:
     loop_var: _pass
@@ -205,6 +261,18 @@
 - name: Put every pass's archive tar back into the archive directory
   include_tasks: _restore_archive_tars.yml
 
+- name: Summarize the archive
+  shell: "cd {{ oc_mirror_workspace }}/archive && ls mirror_*.tar 2>/dev/null | wc -l && du -ch mirror_*.tar 2>/dev/null | tail -n 1 | cut -f1"
+  register: _archive_summary
+  changed_when: false
+
+- name: "COMPLETED all mirror passes"
+  debug:
+    msg: >-
+      All {{ _oc_mirror_passes | length }} pass(es) done:
+      {{ _archive_summary.stdout_lines[0] }} archive tar(s),
+      {{ _archive_summary.stdout_lines[1] | default('0') }} total. Next: archive-gap scan and cache handoff.
+
 # oc-mirror v2's exported archive can leave blob content out for a repo while still
 # writing its tag/revision pointer files — deploy_mirror_registry then fails with
 # "manifest unknown". Confirmed live, broadly, across many operator repos — see this
@@ -213,11 +281,20 @@
 # before surfacing the failure to the operator.
 - name: Scan the mirrored archive for any repository with missing blobs
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
-  command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
+  command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }} {{ oc_mirror_archive_parts_dir }}/.history-baseline"
   register: _archive_gap_scan_1
   changed_when: false
+
+- name: Report the archive-gap scan result
+  vars:
+    _scan: "{{ _archive_gap_scan_1.stdout | from_json }}"
+  debug:
+    msg: >-
+      Archive-gap scan checked {{ _scan.repos_checked }} repo(s) against
+      {{ _scan.archive_blobs }} blob(s) in this bundle and {{ _scan.previous_blobs }}
+      from earlier bundles: {{ (_scan.gap_repos | length ~ ' gap(s) found') if _scan.gap_repos else 'no gaps, archive is complete' }}.
 
 - name: Report archive gaps found on the first scan
   debug:
@@ -241,7 +318,7 @@
     {{ bin_dir }}/oc-mirror --v2 --config {{ oc_mirror_workspace }}/archive/imageset-config.yaml
     --retry-times={{ oc_mirror_retry_times }} --retry-delay={{ oc_mirror_retry_delay }}
     --image-timeout={{ oc_mirror_image_timeout }}
-    --cache-dir {{ oc_mirror_cache_dir }}
+    --cache-dir {{ oc_mirror_staging_cache_dir }}
     file://{{ oc_mirror_workspace }}/archive
   args:
     chdir: "{{ oc_mirror_workspace }}"
@@ -264,9 +341,9 @@
 
 - name: Re-scan the archive after the self-heal retry
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _archive_dir: "{{ oc_mirror_workspace }}/archive"
-  command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }}"
+  command: "python3 {{ role_path }}/files/scan_archive_gaps.py {{ _registry_v2_dir }} {{ _archive_dir }} {{ oc_mirror_archive_parts_dir }}/.history-baseline"
   register: _archive_gap_scan_2
   changed_when: false
   when:
@@ -285,15 +362,32 @@
 # (see README), never left to chance. Hardlinked (same filesystem), falling back to a
 # real copy otherwise. Carried to the bastion alongside mirror-content/installers,
 # merged into deploy_mirror_registry's own cache before the disk-to-mirror push.
+# Rebuilt each run, so it carries only this bundle's gaps (not earlier runs' too).
+- name: Clear the previous run's cache handoff
+  file:
+    path: "{{ release_cache_handoff_dir }}"
+    state: absent
+
 - name: Build the cache handoff for the bastion's disk-to-mirror step
   vars:
-    _registry_v2_dir: "{{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
+    _registry_v2_dir: "{{ oc_mirror_staging_cache_dir }}/.oc-mirror/.cache/docker/registry/v2"
     _handoff_v2_dir: "{{ release_cache_handoff_dir }}/.oc-mirror/.cache/docker/registry/v2"
   command: >-
     python3 {{ role_path }}/files/build_cache_handoff.py
+    --archive-dir {{ oc_mirror_workspace }}/archive
+    --previous {{ oc_mirror_archive_parts_dir }}/.history-baseline
     {{ _registry_v2_dir }} {{ _handoff_v2_dir }} {{ _cache_handoff_repo_names | join(' ') }}
   register: _cache_handoff_result
   changed_when: true
+
+- name: Report the cache handoff
+  vars:
+    _h: "{{ _cache_handoff_result.stdout | from_json }}"
+  debug:
+    msg: >-
+      Cache handoff for {{ _cache_handoff_repo_names | length }} repo(s): linked
+      {{ _h.linked }} blob(s) ({{ (_h.linked_bytes / 1073741824) | round(1) }} GiB);
+      skipped {{ _h.skipped }} already in this bundle's archive or an earlier bundle.
 
 # If the self-heal retry didn't fully recover, these repos were never written to this
 # host's cache at all — no re-bundling/re-running helps, only a fresh oc-mirror run.
@@ -313,3 +407,27 @@
       stage_mirror_content once connectivity/availability is confirmed for the
       repos listed above.
   when: (_cache_handoff_result.stdout | from_json).unrecoverable | length > 0
+
+# Tells the bastion whether this bundle relies on content earlier bundles carried.
+- name: Record whether this bundle is incremental
+  copy:
+    content: "{{ {'incremental': (_baseline_blobs | int) > 0, 'earlier_bundle_blobs': _baseline_blobs | int, 'created': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')} | to_nice_json }}\n"
+    dest: "{{ oc_mirror_workspace }}/archive/bundle-info.json"
+    mode: '0644'
+  vars:
+    _baseline_blobs: "{{ _run_state.stdout.split()[1] }}"
+
+# The bundle content is complete — the next run starts over (incrementally).
+- name: Clear the completed-pass record and earlier-bundle baseline
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ oc_mirror_archive_parts_dir }}/.completed-passes"
+    - "{{ oc_mirror_archive_parts_dir }}/.history-baseline"
+
+- name: "COMPLETED stage_mirror_content"
+  debug:
+    msg: >-
+      Mirror content is complete and ready to package:
+      {{ _archive_summary.stdout_lines[0] }} archive tar(s) plus the cache handoff.
