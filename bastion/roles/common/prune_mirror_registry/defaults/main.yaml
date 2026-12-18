@@ -12,10 +12,11 @@ prune_mirror_registry_confirm: false
 # Must not be the running version.
 prune_mirror_registry_openshift_versions: []
 
-# Extra content to delete, same shapes as DeleteImageSetConfiguration's `delete:` block.
-# Pin specific operator packages — listing only a catalog deletes the catalog image too.
-prune_mirror_registry_operators: []        # [{catalog: <index image>, packages: [{name: x}]}]
-prune_mirror_registry_additional_images: [] # [<image reference>]
+# Extra content to delete, passed through as DeleteImageSetConfiguration entries, so any
+# of its fields work. Pin versions (minVersion/maxVersion, or per channel) and quote
+# them. Only catalogs this bastion pushed can be used. See README.
+prune_mirror_registry_operators: []        # [{catalog: <index image>, packages: [{name: x, minVersion: '1.2.0', maxVersion: '1.2.0'}]}]
+prune_mirror_registry_additional_images: [] # [<image reference> or {name: <ref>, ...}]
 
 # Also deletes the matching content from the local oc-mirror cache. No dependant-blob
 # check is made, so review the generated list first.

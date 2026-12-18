@@ -326,6 +326,40 @@
     insertafter: EOF
   when: mirror_registry_install is changed
 
+- name: Validate the time machine setting
+  assert:
+    that: mirror_registry_tag_expiration is match('^[0-9]+[shdw]$')
+    fail_msg: "mirror_registry_tag_expiration must be <number><s|h|d|w>, e.g. 3d (got {{ mirror_registry_tag_expiration }})."
+
+- name: Check the generated Quay config
+  stat:
+    path: "~/quay-install/quay-config/config.yaml"
+  register: _quay_config_stat
+  when: mirror_registry_install is changed
+
+- name: Read the generated Quay config
+  slurp:
+    src: "~/quay-install/quay-config/config.yaml"
+  register: _quay_config_raw
+  no_log: true
+  when: mirror_registry_install is changed
+
+# Default for organizations created from now on; the database update after the push
+# covers existing ones. TAG_EXPIRATION_OPTIONS must contain the default.
+- name: Set Quay's time machine default
+  vars:
+    _quay_cfg: "{{ _quay_config_raw.content | b64decode | from_yaml }}"
+  copy:
+    content: >-
+      {{ _quay_cfg | combine({
+           'DEFAULT_TAG_EXPIRATION': mirror_registry_tag_expiration,
+           'TAG_EXPIRATION_OPTIONS': ([mirror_registry_tag_expiration] + (_quay_cfg.TAG_EXPIRATION_OPTIONS | default(['1d', '1w', '2w', '4w']))) | unique
+         }) | to_nice_yaml(indent=2, width=100000) }}
+    dest: "~/quay-install/quay-config/config.yaml"
+    mode: "{{ _quay_config_stat.stat.mode }}"
+  no_log: true
+  when: mirror_registry_install is changed
+
 - name: Find the running Quay app container name (varies by mirror-registry version)
   shell: |
     podman ps --format json | python3 -c "
@@ -502,3 +536,40 @@
       a sustained concurrent push — see this role's README and
       docs/bare-metal-architecture.md §2 for the known headroom requirement.
   when: _mirror_disk_push.rc != 0
+
+# Stored per organization, so the config default alone doesn't reach organizations that
+# already exist. Unverified against real mirror-registry: warns instead of failing.
+- name: Apply the time machine setting to existing organizations
+  when: mirror_registry_tag_expiration_existing_orgs | bool
+  block:
+    - name: Read the Quay database connection
+      slurp:
+        src: "~/quay-install/quay-config/config.yaml"
+      register: _quay_config_now
+      no_log: true
+
+    - name: Find the Quay database container
+      shell: "podman ps --format '{{ '{{' }}.Names{{ '}}' }}' | grep -i postgres | head -n 1"
+      register: _quay_db_container
+      changed_when: false
+      failed_when: false
+
+    - name: Update existing organizations' time machine window
+      vars:
+        _seconds: "{{ (mirror_registry_tag_expiration[:-1] | int) * {'s': 1, 'h': 3600, 'd': 86400, 'w': 604800}[mirror_registry_tag_expiration[-1]] }}"
+        _db_uri: "{{ (_quay_config_now.content | b64decode | from_yaml).DB_URI | regex_replace('@[^@/]+/', '@127.0.0.1:5432/') }}"
+      command: >-
+        podman exec {{ _quay_db_container.stdout | trim }} psql "{{ _db_uri }}" -tAc
+        "UPDATE \"user\" SET removed_tag_expiration_s = {{ _seconds }} WHERE removed_tag_expiration_s <> {{ _seconds }}"
+      register: _quay_org_update
+      changed_when: _quay_org_update.rc == 0 and _quay_org_update.stdout is search('UPDATE [1-9]')
+      failed_when: false
+      no_log: true
+      when: _quay_db_container.stdout | trim | length > 0
+
+    - name: Report the time machine setting
+      debug:
+        msg: >-
+          {{ ('Time machine set to ' ~ mirror_registry_tag_expiration ~ ' for all organizations (' ~ (_quay_org_update.stdout | default('') | trim) ~ ').')
+             if (_quay_org_update.rc | default(1)) == 0 else
+             ('WARNING: could not update existing organizations to ' ~ mirror_registry_tag_expiration ~ ' (' ~ ((_quay_org_update.stderr | default('no Quay database container found')) | trim) ~ '). New organizations use it; set existing ones in the mirror registry UI in each organization settings page, under Time Machine.') }}

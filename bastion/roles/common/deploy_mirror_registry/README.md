@@ -100,6 +100,38 @@ risk of an idle SSH connection getting dropped mid-run.
   the "Fail clearly if mirror-registry install silently did nothing" check rather
   than failing with a clear "unknown flag" error at the time).
 
+## Time machine
+
+Quay keeps deleted or replaced tags in its "time machine" for a set window before
+garbage collection frees their space. That covers content removed by
+`prune_mirror_registry`, and the previous image whenever a refresh moves a tag (the
+operator catalog tags, `:latest` additional images). The window is the undo period:
+within it, deleted content can still be restored.
+
+`mirror_registry_tag_expiration` sets it, default `3d`. Quay's own default is 2
+weeks. The format is `<n>s|h|d|w`. Quay reads `m` as minutes in some places, so it's
+rejected here to avoid confusion.
+
+- **Config default:** every run patches `DEFAULT_TAG_EXPIRATION` into the generated
+  `config.yaml`, and adds the value to `TAG_EXPIRATION_OPTIONS`, which must contain
+  it. That covers organizations created from now on.
+- **Existing organizations:** the window is stored per organization, and oc-mirror
+  creates organizations as it pushes. So after a successful push,
+  `mirror_registry_tag_expiration_existing_orgs` (default `true`) also sets
+  `removed_tag_expiration_s` for every existing organization and user in Quay's
+  database, through `psql` in the Postgres container.
+- **Unverified on real mirror-registry:** the `psql` update, the column name and how
+  `DB_URI` resolves inside the container. If the update fails, the role prints a
+  warning instead of failing the deploy. In that case, set the window per
+  organization in the mirror registry UI, under each organization's settings, Time
+  Machine.
+
+**Choosing a value:** a shorter window frees space sooner but doesn't free more of
+it. `0s` makes any deletion permanent within seconds. A bad prune list, or anything
+still pulling an image by digest after its tag moved, would then need a re-push from
+the bastion's oc-mirror cache, or a full re-stage from staging if that cache was
+cleared. `3d` frees space within days and still leaves time to catch a mistake.
+
 ## Registry auth for the "disk to mirror" push
 
 `mirror-registry install` creates a default `init` user and prints its password to

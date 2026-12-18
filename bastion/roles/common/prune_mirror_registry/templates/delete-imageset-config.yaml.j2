@@ -1,29 +1,15 @@
-apiVersion: mirror.openshift.io/v2alpha1
-kind: DeleteImageSetConfiguration
-delete:
-{% if prune_mirror_registry_openshift_versions %}
-  platform:
-    channels:
-{% for v in prune_mirror_registry_openshift_versions %}
-      - name: stable-{{ v.split('.')[:2] | join('.') }}
-        type: ocp
-        minVersion: {{ v }}
-        maxVersion: {{ v }}
-{% endfor %}
-{% endif %}
-{% if prune_mirror_registry_operators %}
-  operators:
-{% for op in prune_mirror_registry_operators %}
-    - catalog: "{{ op.catalog }}"
-      packages:
-{% for pkg in op.packages %}
-        - name: {{ pkg.name }}
-{% endfor %}
-{% endfor %}
-{% endif %}
-{% if prune_mirror_registry_additional_images %}
-  additionalImages:
-{% for image in prune_mirror_registry_additional_images %}
-    - name: {{ image }}
-{% endfor %}
-{% endif %}
+{#- Operator and additional-image entries are passed through as given, so any
+    DeleteImageSetConfiguration field (channels, minVersion, maxVersion, full,
+    targetRepo, ...) works. Platform keeps the version shortcut. -#}
+{%- set ns = namespace(channels=[], images=[]) -%}
+{%- for v in prune_mirror_registry_openshift_versions -%}
+{%- set ns.channels = ns.channels + [{'name': 'stable-' ~ (v.split('.')[:2] | join('.')), 'type': 'ocp', 'minVersion': v, 'maxVersion': v}] -%}
+{%- endfor -%}
+{%- for image in prune_mirror_registry_additional_images -%}
+{%- set ns.images = ns.images + [image if image is mapping else {'name': image}] -%}
+{%- endfor -%}
+{%- set delete = {} -%}
+{%- if ns.channels -%}{%- set _ = delete.update({'platform': {'channels': ns.channels}}) -%}{%- endif -%}
+{%- if prune_mirror_registry_operators -%}{%- set _ = delete.update({'operators': prune_mirror_registry_operators}) -%}{%- endif -%}
+{%- if ns.images -%}{%- set _ = delete.update({'additionalImages': ns.images}) -%}{%- endif -%}
+{{ {'apiVersion': 'mirror.openshift.io/v2alpha1', 'kind': 'DeleteImageSetConfiguration', 'delete': delete} | to_nice_yaml(indent=2, width=100000, sort_keys=False) }}

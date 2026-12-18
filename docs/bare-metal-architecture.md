@@ -568,7 +568,10 @@ no reference rescue image has been built/staged yet.
   bare metal, so it is a no-op here. Superseded content in the bastion's mirror
   registry is removed on request by `prune_mirror_registry`
   (`bastion/playbooks/prune-mirror-registry.yaml`, oc-mirror v2 delete, dry run by
-  default). The on-cluster Quay registry (`configure_onprem_quay`, application
+  default, run from the extracted bundle so it uses the push's workspace and cache).
+  Space returns after Quay's time machine window, which `deploy_mirror_registry` sets
+  to `mirror_registry_tag_expiration` (default `3d`, Quay's own default is 2 weeks).
+  The on-cluster Quay registry (`configure_onprem_quay`, application
   images) has a registry-wide auto-prune retention policy (default: newest 3 tags per
   repository, `quay_auto_prune_*`) — see that role's README "Image retention".
 - **Node failure drill**: `bastion/roles/ocp/simulate_node_failure`, gated behind

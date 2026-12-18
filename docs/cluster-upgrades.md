@@ -86,7 +86,10 @@ ansible-playbook prune-mirror-registry.yaml \
 ```
 
 Deletes the superseded release from the bastion's mirror registry; it refuses to
-delete the running or target version. Space returns once Quay garbage-collects — see
+delete the running or target version. Run it from the extracted bundle's
+`bastion/playbooks`, so it uses the same workspace and cache as the disk-to-mirror push.
+Space returns once Quay garbage-collects, after the time machine window
+(`mirror_registry_tag_expiration`, default `3d`). See
 [`roles/common/prune_mirror_registry`](../bastion/roles/common/prune_mirror_registry/README.md).
 
 ### Why the digest, not just the version

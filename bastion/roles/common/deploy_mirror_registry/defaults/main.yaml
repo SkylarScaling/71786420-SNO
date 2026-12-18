@@ -48,3 +48,12 @@ bastion_min_free_disk_gb: 100
 # Skip the incremental-bundle check when earlier bundles were pushed into this cache by
 # automation that predates the .pushed-bundles record. See README "Incremental bundles".
 mirror_cache_has_earlier_bundles: false
+
+# Quay "time machine": how long deleted or replaced tags stay recoverable before garbage
+# collection frees their space. <n>s|h|d|w. Quay's own default is 2w. See README
+# "Time machine".
+mirror_registry_tag_expiration: 3d
+
+# The window is stored per organization: also apply it to organizations that already
+# exist (including ones oc-mirror creates during the push).
+mirror_registry_tag_expiration_existing_orgs: true

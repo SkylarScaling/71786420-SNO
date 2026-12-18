@@ -28,6 +28,7 @@ default set there would silently win over the real inventory override.
 | `sno_kubeconfig`, `tmp_dir`, `install_dir` | bastion-side `roles/ocp/*` | always `{{ install_dir }}/auth/kubeconfig`; only meaningful once unpacked on the bastion |
 | `machine_network_cidr`, `cluster_network_cidr`, `service_network_cidr` | bastion's `generate_install_config` | |
 | `mirror_registry_quay_hostname`, `mirror_registry_quay_port` | bastion's `deploy_mirror_registry`/`generate_install_config` | the bastion's mirror registry, always used — no connected fallback |
+| `mirror_registry_tag_expiration` | bastion's `deploy_mirror_registry` | Quay time machine window for the mirror registry (default `3d`): how long deleted or replaced images stay recoverable before their space is freed |
 | `staging_root_dir` | staging roles | single root (default `/opt/staging`) for `oc-mirror-workspace/`, `installers/`, `app-content/` and `export/`; `export/` holds the bundle files to carry to the bastion. Never shipped to the bastion |
 | `app_content_scripts`, `harbor_url`/`_username`/`_password` | `stage_app_content` | customer's scripts in `staging/scripts/app-content/` that pull app images/manifests/charts from Harbor into the bundle |
 | `app_image_push_scripts`, `quay_push_username`/`_password` | bastion's `push_app_images_to_quay` | customer's scripts in `bastion/scripts/app-images/` that push the staged images into Quay |

@@ -9,6 +9,67 @@
       Nothing to prune — set prune_mirror_registry_openshift_versions,
       prune_mirror_registry_operators and/or prune_mirror_registry_additional_images.
 
+# oc-mirror delete reads each catalog from the workspace and cache disk-to-mirror left
+# behind; without them it falls back to the source registry, which a disconnected
+# bastion can't reach. See README "Requirements".
+- name: Check this run uses the workspace and cache disk-to-mirror used
+  block:
+    - name: Check whether this playbook runs from the extracted bundle
+      stat:
+        path: "{{ playbook_dir }}/../../bastion-resolved-vars.yaml"
+      register: _prune_bundle_vars
+
+    - name: Warn when running outside the extracted bundle
+      debug:
+        msg:
+          - "WARNING: {{ playbook_dir }} isn't inside the extracted bundle (no bastion-resolved-vars.yaml two levels up)."
+          - "Paths like mirror_archive_dir and oc_mirror_cache_dir may not match the ones disk-to-mirror used."
+          - "Run prune-mirror-registry.yaml from the bundle's bastion/playbooks, the same place as mirror-refresh.yaml."
+      when: not _prune_bundle_vars.stat.exists
+
+    - name: Check the workspace and cache
+      stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ mirror_archive_dir }}/working-dir"
+        - "{{ oc_mirror_cache_dir }}/.pushed-bundles"
+      register: _prune_paths
+
+    - name: Check the cache holds pushed content
+      shell: "find {{ oc_mirror_cache_dir }}/.oc-mirror/.cache/docker/registry/v2/blobs -type f -print -quit 2>/dev/null"
+      register: _prune_cache_blobs
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if the workspace or cache isn't the one disk-to-mirror used
+      fail:
+        msg:
+          - "{{ (mirror_archive_dir ~ '/working-dir does not exist.') if not _prune_paths.results[0].stat.exists else (oc_mirror_cache_dir ~ ' has no pushed content.') }}"
+          - "oc-mirror delete needs the workspace and cache disk-to-mirror used, or it tries the internet."
+          - "Run prune-mirror-registry.yaml from the extracted bundle's bastion/playbooks, or pass the"
+          - "mirror_archive_dir/oc_mirror_cache_dir values the push used."
+      when: >-
+        not _prune_paths.results[0].stat.exists or
+        (not _prune_paths.results[1].stat.exists and _prune_cache_blobs.stdout | length == 0)
+
+    - name: List the operator catalogs this bastion pushed
+      find:
+        paths: "{{ mirror_archive_dir }}/working-dir/operator-catalogs"
+        file_type: directory
+      register: _prune_pushed_catalogs
+
+    - name: Fail if an operator entry names a catalog this bastion never pushed
+      vars:
+        _pushed: "{{ _prune_pushed_catalogs.files | map(attribute='path') | map('basename') | list }}"
+        _requested: >-
+          {{ prune_mirror_registry_operators | map(attribute='catalog')
+             | reject('match', 'oci://') | map('basename') | map('regex_replace', '[:@].*$', '') | unique | list }}
+      fail:
+        msg:
+          - "Catalog(s) {{ _requested | difference(_pushed) }} were never pushed from this workspace; pushed: {{ _pushed }}."
+          - "oc-mirror would fall back to the source registry for them. Use a catalog (and the tag) that was mirrored."
+      when: _requested | difference(_pushed) | length > 0
+
 - name: Fail if a release to delete is the one the cluster is running or targeting
   when: prune_mirror_registry_openshift_versions | length > 0
   block:
@@ -50,7 +111,25 @@
     --cache-dir {{ oc_mirror_cache_dir }}
     --generate --delete-id prune
     docker://{{ mirror_registry_quay_hostname }}:{{ mirror_registry_quay_port }}
+  register: _prune_generate
   changed_when: true
+  failed_when: false
+
+- name: Fail with guidance if generating the delete list failed
+  vars:
+    _out: "{{ (_prune_generate.stdout ~ _prune_generate.stderr) | regex_replace(_ansi, '') }}"
+    _ansi: "\x1b\\[[0-9;]*m"
+  fail:
+    msg:
+      - "oc-mirror delete --generate failed (rc={{ _prune_generate.rc }})."
+      - >-
+        {{ 'A catalog tag in prune_mirror_registry_operators is not in the cache (manifest unknown): use the tag that was mirrored, usually the OpenShift minor version of the cluster.'
+           if 'manifest unknown' in _out else
+           'oc-mirror tried to reach the source registry: the workspace has no data for one of the catalogs. Check mirror_archive_dir/oc_mirror_cache_dir match the push.'
+           if ('pinging container registry' in _out or 'dial tcp' in _out) else
+           'See the errors below.' }}
+      - "{{ _out | regex_findall('.*ERROR.*') | map('trim') | list | last | default('') }}"
+  when: _prune_generate.rc != 0
 
 - name: Locate the generated delete list
   find:
