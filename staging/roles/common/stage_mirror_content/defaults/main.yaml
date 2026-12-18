@@ -76,7 +76,7 @@ oc_mirror_bundled_history_file: "{{ oc_mirror_workspace }}/bundled-history"
 
 # Delete the oc-mirror cache (and cache handoff) after the bundle is packaged, to free
 # disk. The next run starts cold. See README "Clearing the cache".
-oc_mirror_cleanup_cache_after_bundle: false
+oc_mirror_cleanup_cache_after_bundle: true
 
 # Discard saved passes and oc-mirror's history so every pass runs again from the cache.
 # See README "Resuming a run".

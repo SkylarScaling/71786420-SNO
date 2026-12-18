@@ -231,7 +231,8 @@ in their own final pass (or in the same pass, when there's only one operator bat
 (`oc_mirror_staging_cache_dir`), and `oc_mirror_min_free_gb` fails the run early on low disk.
 Each pass's archive tar is set aside and restored after the last pass (finished passes are recorded so a failed run resumes), because
 oc-mirror replaces the tars on every run. Batching is per operator package and cache plus archive both stay on disk, so size
-staging at roughly twice the content. After the first bundle each bundle is
+staging at roughly twice the content, plus the bundle unless
+`bastion_bundle_remove_archive_tars` (on by default) moves the archive tars into it. After the first bundle each bundle is
 incremental (only content not in an earlier packaged bundle), so bundles must be
 applied in order. Each bundle carries a `bundle-info.json`. On the bastion,
 `deploy_mirror_registry` refuses an incremental bundle when its cache has no record of

@@ -558,8 +558,10 @@ image set; expect cache + full archive on disk, e.g. ~800 GB for `rhods-operator
 `oc-mirror` needs the blob cache **and** the tar archives on disk at once, so plan for
 about twice the content size (measured: `rhods-operator` alone ~392 GB cache + ~392 GB
 archive; with 48 RHOAI additional images ~662 GB cache). `package_bastion_bundle` then
-builds the final bundle `tar.gz` from hardlinked content, which needs roughly another
-copy of the archive.
+builds the final bundle tar from hardlinked content, which needs roughly another copy
+of the archive. `bastion_bundle_remove_archive_tars: true` (the default) moves the tars
+into the bundle instead, so that copy isn't kept. See that role's README, "Reducing peak
+disk use".
 
 | Variable | Default | Purpose |
 |---|---|---|

@@ -8,6 +8,11 @@ bastion_bundle_export_dir: "{{ staging_root_dir | default('/opt/staging') }}/exp
 # cost of most of the packaging time. See README "Why the bundle isn't compressed".
 bastion_bundle_name: "sno-bastion-bundle-{{ cluster_name }}.tar"
 
+# Move the archive tars into the bundle instead of keeping them on staging.
+# Lowers peak disk use to roughly one copy of the content, but the bundle becomes
+# the only copy; set false to keep the tars. See README "Reducing peak disk use".
+bastion_bundle_remove_archive_tars: true
+
 # Same default paths stage_mirror_content populates (role defaults aren't shared
 # across roles, so duplicated rather than centralized).
 mirror_sync_source_dir: "{{ oc_mirror_workspace | default((staging_root_dir | default('/opt/staging')) ~ '/oc-mirror-workspace') }}/archive"

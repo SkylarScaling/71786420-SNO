@@ -125,6 +125,24 @@
 # Staged into one directory first so the resulting tar extracts with predictable
 # top-level entries (bastion/, mirror-content/, mirror-installers/, release-cache/,
 # app-content/ (optional), relay-key, bastion-resolved-vars.yaml) regardless of each source's own path.
+# With bastion_bundle_remove_archive_tars, an interrupted run can leave the only copy
+# of some tars in bundle-root. Put them back before it's wiped.
+- name: Move tars left in bundle-root by an interrupted run back into the archive
+  shell: |
+    set -e
+    for f in "{{ bastion_bundle_export_dir }}"/bundle-root/mirror-content/mirror_*.tar; do
+      [ -e "$f" ] || continue
+      b=$(basename "$f")
+      if [ ! -e "{{ mirror_sync_source_dir }}/$b" ]; then mv "$f" "{{ mirror_sync_source_dir }}/$b"; echo "$b"; fi
+    done
+  register: _recovered_tars
+  changed_when: _recovered_tars.stdout | length > 0
+
+- name: Report recovered tars
+  debug:
+    msg: "Moved {{ _recovered_tars.stdout_lines | length }} tar(s) from an interrupted run back into {{ mirror_sync_source_dir }}: {{ _recovered_tars.stdout_lines | join(', ') }}"
+  when: _recovered_tars.stdout | length > 0
+
 - name: Ensure a clean staging-root directory for assembling the bundle contents
   file:
     path: "{{ bastion_bundle_export_dir }}/bundle-root"
@@ -154,6 +172,18 @@
   file:
     path: "{{ bastion_bundle_export_dir }}/bundle-root/mirror-content/working-dir"
     state: absent
+
+# bundle-root now holds the only remaining link to each tar, so building the bundle
+# with --remove-files frees each one as it's added.
+- name: Remove the archive's own links to the tars (bastion_bundle_remove_archive_tars)
+  shell: |
+    set -e
+    n=$(ls "{{ mirror_sync_source_dir }}"/mirror_*.tar 2>/dev/null | wc -l)
+    rm -f "{{ mirror_sync_source_dir }}"/mirror_*.tar
+    echo "$n"
+  register: _removed_archive_tars
+  changed_when: _removed_archive_tars.stdout | int > 0
+  when: bastion_bundle_remove_archive_tars | bool
 
 - name: Copy the installer tarballs (oc-mirror, mirror-registry, openshift-install, oc) into the bundle root
   shell: >
@@ -225,9 +255,19 @@
 
 # Uncompressed on purpose — see README "Why the bundle isn't compressed".
 - name: Archive the assembled bundle root into one tar
-  command: >-
-    tar -cf "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}"
-    -C "{{ bastion_bundle_export_dir }}/bundle-root" .
+  block:
+    - name: Archive the assembled bundle root into one tar
+      command: >-
+        tar -cf "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}"
+        {{ '--remove-files' if bastion_bundle_remove_archive_tars | bool else '' }}
+        -C "{{ bastion_bundle_export_dir }}/bundle-root" .
+  rescue:
+    - name: Fail with recovery guidance
+      fail:
+        msg:
+          - "Building {{ bastion_bundle_name }} failed: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg) | trim }}"
+          - "Fix the cause (often disk space) and re-run packaging with --tags package."
+          - "{{ 'bastion_bundle_remove_archive_tars was on: tars still in bundle-root are moved back automatically on the re-run, but any tar already added to the bundle was deleted. If ' ~ mirror_sync_source_dir ~ ' then has fewer tars than the stage log reported, re-stage with -e oc_mirror_force_restart=true.' if bastion_bundle_remove_archive_tars | bool else 'The archive tars are untouched.' }}"
 
 # Lets the bastion detect transfer corruption before trusting the bundle —
 # unpack_bastion_bundle verifies this automatically. `chdir` so the checksum file
@@ -244,6 +284,20 @@
     content: "{{ _bastion_bundle_checksum.stdout }}\n"
     dest: "{{ bastion_bundle_export_dir }}/{{ bastion_bundle_name }}.sha256"
     mode: '0644'
+
+# Only the bundle is needed from here on. Usually hard links, but a full copy if cp
+# had to fall back across filesystems.
+- name: Remove the assembled bundle root
+  file:
+    path: "{{ bastion_bundle_export_dir }}/bundle-root"
+    state: absent
+
+- name: Report what's left on staging
+  debug:
+    msg: >-
+      {{ ('Archive tars moved into the bundle (' ~ _removed_archive_tars.stdout ~ ' removed from ' ~ mirror_sync_source_dir ~ '); ' ~ bastion_bundle_name ~ ' is now the only copy of this content.')
+         if bastion_bundle_remove_archive_tars | bool else
+         ('Archive tars kept in ' ~ mirror_sync_source_dir ~ ' (bastion_bundle_remove_archive_tars is off).') }}
 
 - name: Report the media-transfer next step
   debug:

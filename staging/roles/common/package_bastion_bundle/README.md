@@ -156,9 +156,43 @@ Python's gzip on a single core, and that was most of an ~80-minute packaging run
 Writing a plain tar runs at roughly disk speed, and extraction on the bastion no
 longer has to decompress 185G on one core either.
 
-Disk usage is the same: the bundle is still a full copy of its contents next to
-`bundle-root`. Integrity checking doesn't change either, because the sha256 below
-covers the whole file.
+Disk usage is the same: the bundle is still a full copy of its contents. To reduce
+that, see "Reducing peak disk use" below. Integrity checking doesn't change either,
+because the sha256 below covers the whole file.
+
+## Reducing peak disk use
+
+Kept side by side, staging would hold two full copies of the mirrored content after
+packaging: the archive tars in `oc-mirror-workspace/archive` and the bundle tar
+itself. On a real run that was ~190G of tars plus a 185G bundle, and the same ~375G
+at the peak while the bundle was being written.
+
+Deleting the archive tars right after they're linked into `bundle-root` frees nothing
+by itself, because both names point at the same data. So
+`bastion_bundle_remove_archive_tars: true` (the default) does it in two steps:
+1. It removes the archive's links once `bundle-root` holds them.
+2. It builds the bundle with `tar --remove-files`, which deletes each tar right after
+   adding it.
+
+Peak use drops to about one copy plus the largest single tar (~230G instead of
+~375G). Afterwards only the bundle remains.
+
+The trade-off: the bundle becomes the only copy of that content. Set
+`bastion_bundle_remove_archive_tars: false` in the inventory to keep the archive tars
+on staging as a second copy, if the disk has room for it.
+- **Bundle lost or corrupted before it reaches the bastion:** the next stage run
+  leaves this content out, because `record_bundled_history.yml` marks it shipped.
+  Re-stage with `-e oc_mirror_force_restart=true` for a full bundle.
+- **Packaging interrupted partway:** tars not yet added are still in `bundle-root`.
+  The next packaging run moves them back into the archive before rebuilding
+  `bundle-root`. Tars already added to the failed bundle are gone. If the archive
+  has fewer tars than the stage log reported, re-stage with
+  `oc_mirror_force_restart=true`.
+
+`bundle-root` itself is now always removed once the bundle and its checksum are
+written, whatever this option is set to. With working hard links it costs almost
+nothing. But if `cp -al` ever falls back to a real copy (e.g. across filesystems),
+it's a full extra copy of the content.
 
 - **Extracting:** `tar -xf` on the bastion. GNU tar detects compression on its own,
   so the same command still extracts an older `.tar.gz` bundle.
